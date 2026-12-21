@@ -1,0 +1,68 @@
+# ==========================================
+# 1. Ignore extensionless files recursively
+# ==========================================
+*
+!*/
+!*.*
+
+# Whitelist common extensionless repository files
+!LICENSE
+!Dockerfile
+# !Makefile  <-- Uncomment if you write your own Makefiles instead of generating them via CMake
+
+# ==========================================
+# 2. C++ & Clang Build Artifacts
+# ==========================================
+# Prerequisites & Object files
+*.d
+*.o
+*.obj
+
+# Precompiled Headers & Modules (C++20/23)
+*.gch
+*.pch
+*.pcm
+
+# Libraries & Executables
+*.so
+*.so.*
+*.dylib
+*.dll
+*.a
+*.lib
+*.exe
+*.out
+*.app
+
+# Debugger & Linker files
+*.pdb
+*.ilk
+*.dwo
+*.dSYM/
+
+# ==========================================
+# 3. Build Systems, CMake & Tooling
+# ==========================================
+build/
+Build/
+build-*/
+
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+install_manifest.txt
+compile_commands.json
+Makefile
+
+# Package managers & Caches
+vcpkg_installed/
+Testing/
+.cache/
+
+# ==========================================
+# 4. Temporary & Editor Files
+# ==========================================
+*.tmp
+*.log
+*.bak
+*.swp
