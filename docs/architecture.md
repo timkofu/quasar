@@ -1,0 +1,139 @@
+# Architecture rules
+
+The design is summarized in the [README](../README.md). This file holds the
+rules the implementation must follow and the reasons for them. Each comes from
+CPython 3.15.3's source (free-threaded build) unless a link says otherwise, and
+each is where a bug is most likely to appear. Change a rule only together with
+the evidence that it no longer holds.
+
+## What the interpreter gives us
+
+**Type feedback is per thread.** The specializing interpreter rewrites bytecode
+into typed forms with inline caches (type versions, dictionary-keys versions,
+function versions). In the free-threaded build each thread executes its own copy
+of a code object's bytecode (`co_tlbc`), created unspecialized, so what one
+thread learned another has not. The compiler reads the triggering thread's copy,
+may merge others, and takes the snapshot under stop-the-world. The
+free-threaded specializer is also narrower than the GIL build's: some forms need
+a uniquely referenced iterator or deferred reference counting on a descriptor,
+and globals are not specialized while their dictionaries are locked. Annotations
+are never consulted.
+
+**Entry points.**
+
+- *Calls:* `PyFunction_SetVectorcall`. The specializer refuses to emit
+  `CALL_PY_*` for a non-default vectorcall, and the unspecialized `CALL`,
+  `CALL_KW` and `CALL_FUNCTION_EX` paths require the default one before
+  inlining. Each swap is a stop-the-world operation, so swap only when a
+  function has been compiled, never at function creation.
+- *Running frames:* a `sys.monitoring` callback on `JUMP`, `PY_START` or
+  `PY_RESUME` can run native code on the monitored frame, set
+  `frame->instr_ptr` and return; the interpreter continues there. Enabling
+  events instruments frames that are already running. Offsets are relative to
+  the thread's own bytecode (`_PyFrame_GetBytecode`).
+- Quasar's tool id is `sys.monitoring.OPTIMIZER_ID`. Higher ids are called
+  first, so it runs before debuggers and coverage tools.
+
+**Events are off inside a callback.** CPython raises `tstate->tracing` while a
+callback runs, so code run from the callback would hide its callees from
+debuggers, coverage and our own counters. Lowering the counter around the
+compiled run restores them (spike-tested). It is private state: keep the
+manipulation in one function and test it on every 3.15.x. With another
+monitoring tool active, do not enter by on-stack replacement at all.
+
+**Invalidation inputs.** Watchers exist for dictionaries, types, functions,
+code (create and destroy) and contexts. None exists for `__class__`
+reassignment ([PEP 853 discussion](https://discuss.python.org/t/110671)).
+The interpreter re-checks its guards on every execution; so do we. A guard may
+be dropped only when a watcher, a stop-the-world and an "am I still valid"
+check after every safepoint together cover it.
+
+## Rules for compiled code
+
+1. **GC visibility.** The free-threaded GC finds deferred references only by
+   walking each thread's frames (`localsplus` up to `stackpointer`) and
+   `c_stack_refs` (`gc_visit_thread_stacks`, `Python/gc_free_threading.c`). A
+   live reference held only in a register or native stack slot across a
+   safepoint is a use-after-free. Spill to the `_PyInterpreterFrame` and set
+   `stackpointer` before anything that can collect, run Python or block.
+2. **Safepoints.** Poll `tstate->eval_breaker` at entry and on every back-edge
+   and call `_Py_HandlePending`. A loop without a poll hangs every
+   stop-the-world. Use the single comparison the interpreter's `_RESUME_CHECK`
+   uses (`eval_breaker` against the code's instrumentation version): it covers
+   pending requests and newly enabled instrumentation.
+3. **No shared writes on hot paths.** Reference counting is biased, deferred,
+   immortal or per-thread (`_Py_THREAD_INCREF_OBJECT` for heap types and code).
+   [CinderX PR #216](https://github.com/facebookincubator/cinderx/pull/216)
+   measured per-call atomic counting of the code object at 0.32x throughput on
+   two threads, against 1.95x with a deferred reference.
+4. **Lock discipline.** A plain mutex held across a call that can detach for
+   stop-the-world hangs the process (same PR). Use `PyMutex`, or hold nothing.
+5. **Guard and action are one atomic step.** Another thread can mutate between
+   a check and its use. Copy the matching micro-op in `Python/bytecodes.c`:
+   loads use try-incref-and-compare (`_LOAD_ATTR_INSTANCE_VALUE`); writes lock
+   the object, re-check, and unlock before any decref. Do not invent protocols.
+6. **A decref can run any Python code** (finalizers). Afterwards re-check
+   validity unless the type has no finalizer (exact `int`, `float`, `str`).
+7. **Lazy imports (PEP 810).** A global may be a lazy proxy. The specializer
+   will not cache one, and neither may we.
+8. **Frame pointers (PEP 831, on by default).** Reserve `rbp` in generated code
+   so profilers and unwinders keep working.
+9. **Python semantics.** Integers are unbounded, so check for overflow; never
+   re-box an unchanged value (it breaks `is`); keep the recursion and C-stack
+   checks.
+10. **Symbols.** CPython is built with `-fvisibility=hidden`. Exported and
+    usable: `_PyEval_StopTheWorld`, `_PyType_LookupRefAndVersion`,
+    `_PyCode_GetTLBC`, frame push and pop, `_PyEval_EvalFrameDefault`. Not
+    exported: `_PyType_LookupStackRefAndVersion`, `_PyObject_GC_Link`,
+    `_PyMem_FreeDelayed`, `_Py_qsbr_advance`. Code reclamation is therefore
+    ours to build. Re-check with `nm -D` on every 3.15.x.
+
+## Code lifecycle
+
+1. Published code is immutable. Inline caches are data: an immutable record
+   behind one pointer, swapped atomically, frozen once megamorphic.
+2. Code memory is a dual-mapped `memfd` (a writable and an executable view of
+   the same pages). There is no `mprotect` flipping, whose TLB shootdowns hit
+   every thread. AsmJit's allocator supports dual mapping.
+3. Call `membarrier` with `SYNC_CORE` before publishing: on a strict reading of
+   the x86 manuals a thread must serialize its instruction stream after code is
+   written under it
+   ([discussion](https://lore.kernel.org/lkml/CALCETrV_0+1S6PTxY20ex5au8oNz5TVxn+HXvxta-ZVv03nckQ@mail.gmail.com/)).
+4. Invalidation restores the function's vectorcall and sets the code's invalid
+   flag. Running code checks the flag at safepoints, after calls and after
+   decrefs that could run finalizers. Memory is freed only after a
+   stop-the-world shows no frame still uses it.
+5. Every compiled activation has a real `_PyInterpreterFrame`. Deoptimization
+   writes values back and sets `instr_ptr` and `stackpointer`; then, if entered
+   by vectorcall, it calls `_PyEval_EvalFrameDefault`, and if entered from a
+   monitoring callback it simply returns.
+6. Never compile while attached to the interpreter, and never hold a plain
+   mutex across a call that can detach.
+
+## Testing and measurement
+
+- **Layers.** Code that does not need an interpreter (IR, passes, register
+  allocation, encoding) must not include `Python.h`, so GoogleTest can exercise
+  it directly. Everything that touches frames, GC, deoptimization or hooks is
+  tested through pytest in a real interpreter.
+- **Differential.** Run CPython's test suite and generated programs with and
+  without the JIT and compare.
+- **Stress modes, from the first compiler milestone:** compile on first call,
+  fail every guard, a hostile thread running `gc.collect()` and mutating types
+  and globals, forced invalidation. An IR verifier runs after every pass.
+- **Sanitizers.** ASan, UBSan and the integer checks run on every commit. TSan
+  needs a CPython built with it and cannot see generated code; a test mode that
+  emits `__tsan_*` calls is worth considering.
+- **Scaling.** Report throughput(N threads) / throughput(1 thread) next to the
+  interpreter's, and fail CI if the JIT scales worse. Benchmarks: pyperformance,
+  `Tools/ftscalingbench`, and our own.
+- **Profiling.** `PyUnstable_WritePerfMapEntry`, with `rbp` reserved.
+
+## Open questions
+
+- Hot detection: `sys.monitoring` counters (needed for on-stack replacement
+  anyway) against periodic stop-the-world stack sampling for call heat. Decide
+  by measurement in M1.
+- CPU baseline: whether to require a minimum x86-64 level (for example AVX2 and
+  BMI2) and refuse to activate below it.
+- Whether a baseline template tier is ever needed (see the README).

@@ -1,0 +1,142 @@
+# Continuous integration: every push and pull request is built and tested here.
+# Nothing is built locally; this workflow is the build.
+#
+# Jobs
+#   lint    formatting of C++ and Python.
+#   test    configure, build and run both test suites for each preset
+#           (release, asan) on each runner image.
+#   wheel   pip install . and run the Python tests against the installed
+#           package, so the packaging path cannot rot unnoticed.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch makes older runs pointless.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Pinned so a tool release cannot turn a green build red by itself. The
+  # clang tools follow the LLVM version in tools/setup-toolchain.sh.
+  CLANG_TOOLS_VERSION: "23.1.8"
+  RUFF_VERSION: "0.17.8"
+  PYTHON_VERSION: "3.15t"
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install formatters
+        run: |
+          python -m pip install \
+            "clang-format==${CLANG_TOOLS_VERSION}" "ruff==${RUFF_VERSION}"
+
+      - name: clang-format
+        # --Werror makes any formatting difference a failure.
+        run: |
+          find src tests -name '*.cc' -o -name '*.h' \
+            | xargs clang-format --dry-run --Werror
+
+      - name: ruff (lint)
+        run: ruff check .
+
+      - name: ruff (format)
+        run: ruff format --check .
+
+  test:
+    name: test (${{ matrix.os }}, ${{ matrix.preset }})
+    runs-on: ${{ matrix.os }}
+    # ubuntu-26.04 is the target platform (Linux 7.x) but has not run this
+    # build yet; its failures are reported without failing the workflow. Drop
+    # this line once it has passed.
+    continue-on-error: ${{ matrix.os == 'ubuntu-26.04' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-26.04]
+        preset: [release, asan]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install pytest
+        run: python -m pip install pytest
+
+      # The compiler is a ~600 MB download plus a slow extraction; keying the
+      # cache on the script means bumping the LLVM version refreshes it.
+      - name: Cache Clang
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/quasar
+          key: clang-${{ hashFiles('tools/setup-toolchain.sh') }}
+
+      - name: Install Clang
+        run: |
+          echo "$(tools/setup-toolchain.sh)" >> "${GITHUB_PATH}"
+          # GoogleTest declares a C project too, so CMake needs a C compiler.
+          echo "CC=clang" >> "${GITHUB_ENV}"
+          echo "CXX=clang++" >> "${GITHUB_ENV}"
+
+      - name: Configure
+        run: cmake --preset ${{ matrix.preset }} -DPython_EXECUTABLE="$(which python)"
+
+      - name: Build
+        run: cmake --build --preset ${{ matrix.preset }}
+
+      - name: Test
+        run: ctest --preset ${{ matrix.preset }}
+
+      # Static analysis needs the compilation database that the release
+      # configure step wrote, so it runs once, here, rather than in `lint`.
+      - name: clang-tidy
+        if: matrix.preset == 'release' && matrix.os == 'ubuntu-24.04'
+        run: |
+          python -m pip install "clang-tidy==${CLANG_TOOLS_VERSION}"
+          # The PyPI wheel carries no Clang builtin headers, so point it at
+          # the ones belonging to the compiler that built the code.
+          find src tests -name '*.cc' | xargs clang-tidy -p build/release \
+            --extra-arg=-resource-dir="$(clang++ -print-resource-dir)"
+
+  wheel:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Cache Clang
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/quasar
+          key: clang-${{ hashFiles('tools/setup-toolchain.sh') }}
+
+      - name: Install Clang
+        run: |
+          echo "$(tools/setup-toolchain.sh)" >> "${GITHUB_PATH}"
+          echo "CC=clang" >> "${GITHUB_ENV}"
+          echo "CXX=clang++" >> "${GITHUB_ENV}"
+
+      # Run from another directory so that `import quasar` can only find the
+      # installed package, never the source tree.
+      - name: Build, install and test the wheel
+        run: |
+          python -m pip install . pytest
+          cd "${RUNNER_TEMP}"
+          python -m pytest "${GITHUB_WORKSPACE}/tests/python" -p no:cacheprovider

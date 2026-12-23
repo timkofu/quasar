@@ -1,16 +1,8 @@
+# clangd takes its flags from the compilation database that CMake writes, so
+# the editor sees exactly what the build sees (Python include paths included).
+# Generate it once with:  cmake --preset release -DPython_EXECUTABLE=<python3.15t>
+# The flags below are only the fallback used until that database exists.
 CompileFlags:
+  CompilationDatabase: build/release
   Compiler: /usr/bin/clang++-23
-  Add:
-    - -xc++
-    - -std=c++26
-    - -stdlib=libstdc++
-    - -fuse-ld=lld
-    - -pthread
-    - -Wall
-    - -Wextra
-    - -Wconversion
-    - -Wsign-conversion
-    - -Wfloat-equal
-    - -Wdouble-promotion
-    - -fsanitize=undefined,integer,address
-    - -fno-sanitize-recover=all
+  Add: [-xc++, -std=c++26]

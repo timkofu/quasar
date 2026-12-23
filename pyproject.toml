@@ -1,0 +1,63 @@
+[build-system]
+requires = ["scikit-build-core>=1.2"]
+build-backend = "scikit_build_core.build"
+
+[project]
+# "quasar" is already taken on PyPI, so the distribution is named quasar-jit.
+# The import name is unaffected: `import quasar`.
+name = "quasar-jit"
+dynamic = ["version"]
+description = "A JIT compiler for free-threaded CPython 3.15 on x86-64 Linux."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Timothy Makobu" }]
+requires-python = ">=3.15"
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: C++",
+    "Programming Language :: Python :: 3.15",
+]
+
+[project.urls]
+Homepage = "https://github.com/timkofu/quasar"
+
+[dependency-groups]
+dev = ["pytest", "ruff"]
+
+[tool.scikit-build]
+minimum-version = "build-system.requires"
+cmake.version = ">=3.28"
+wheel.packages = ["python/quasar"]
+build-dir = "build/wheel"
+
+[tool.scikit-build.metadata.version]
+# version.txt is also read by CMakeLists.txt, so there is one place to bump.
+provider = "scikit_build_core.metadata.regex"
+input = "version.txt"
+regex = '^(?P<value>\S+)'
+
+[tool.scikit-build.cmake.define]
+# Wheels need neither GoogleTest nor the test targets.
+QUASAR_BUILD_TESTS = "OFF"
+
+[tool.pytest.ini_options]
+testpaths = ["tests/python"]
+
+# Ruff replaces the pylint + Pyink pair the Google Python guide names: one fast
+# tool for lint and format, configured to the guide's substance (80 columns,
+# 4-space indent, Google-style docstrings, sorted imports).
+[tool.ruff]
+line-length = 80
+src = ["python"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "D"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+# Test names say what they check; a docstring on each would only repeat them.
+"tests/**" = ["D103"]

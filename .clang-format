@@ -1,0 +1,5 @@
+# Google style, with the pointer alignment pinned so formatting is the same in
+# every file instead of being guessed per file.
+BasedOnStyle: Google
+DerivePointerAlignment: false
+PointerAlignment: Left

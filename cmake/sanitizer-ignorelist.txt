@@ -1,0 +1,9 @@
+# Used with -fsanitize-ignorelist for sanitized builds.
+#
+# CPython's free-threaded Py_INCREF deliberately wraps a 32-bit counter to
+# detect immortal objects (Include/refcount.h). The "integer" sanitizer group
+# reports that as an error, and with -fno-sanitize-recover the first
+# Py_INCREF(Py_None) aborts the process. Exempt CPython's headers only: the
+# same check stays active for our own code, where a wrap is a real bug.
+[unsigned-integer-overflow]
+src:*/include/python3.*/*

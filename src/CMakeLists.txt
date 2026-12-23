@@ -1,0 +1,23 @@
+# The `_quasar` extension module.
+Python_add_library(_quasar MODULE WITH_SOABI module.cc)
+target_link_libraries(_quasar PRIVATE quasar_options)
+target_compile_definitions(_quasar PRIVATE QUASAR_VERSION="${QUASAR_VERSION}")
+
+# Build the package in the build tree, not in the source tree: the extension is
+# written next to a copy of the Python files, so tests can import it with
+# PYTHONPATH=<build>/stage and nothing generated lands in the repository.
+set(QUASAR_STAGE_DIR "${PROJECT_BINARY_DIR}/stage" CACHE INTERNAL "")
+set_target_properties(_quasar PROPERTIES
+  LIBRARY_OUTPUT_DIRECTORY "${QUASAR_STAGE_DIR}/quasar")
+
+# A separate always-run target rather than a POST_BUILD step: editing only the
+# Python files must refresh the staged copy even though _quasar is up to date.
+add_custom_target(quasar_python_stage ALL
+  COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
+          "${PROJECT_SOURCE_DIR}/python/quasar" "${QUASAR_STAGE_DIR}/quasar"
+  COMMENT "Staging the quasar Python package")
+add_dependencies(quasar_python_stage _quasar)
+
+# Wheels: scikit-build-core packages python/quasar (pyproject.toml) and picks
+# the extension up from this install rule.
+install(TARGETS _quasar LIBRARY DESTINATION quasar)

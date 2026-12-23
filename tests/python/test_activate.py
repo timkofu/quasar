@@ -1,0 +1,61 @@
+"""Tests for the import and activation contract of the quasar package."""
+
+import os
+import subprocess
+import sys
+import textwrap
+
+import quasar
+from quasar import _quasar
+
+
+def _run_python(code, **env):
+    """Runs `code` in a fresh interpreter and returns the CompletedProcess.
+
+    PYTHON_GIL is removed from the inherited environment first: if it were set
+    to 0, the interpreter would ignore extension modules that fail to declare
+    free-threading support, and the GIL test below could not fail.
+    """
+    child_env = {k: v for k, v in os.environ.items() if k != "PYTHON_GIL"}
+    child_env.update(env)
+    # -W error turns the RuntimeWarning that CPython emits when an extension
+    # re-enables the GIL into an ImportError, which is easier to read.
+    return subprocess.run(
+        [sys.executable, "-W", "error", "-c", textwrap.dedent(code)],
+        env=child_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_import_keeps_gil_disabled():
+    # The whole point of Quasar is free threading. If _quasar stops declaring
+    # Py_MOD_GIL_NOT_USED, importing it silently turns the GIL back on.
+    result = _run_python("""
+        import quasar, sys
+        print(sys._is_gil_enabled())
+    """)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "False"
+
+
+def test_activate_is_idempotent():
+    quasar.activate()
+    quasar.activate()
+    assert _quasar.is_active()
+
+
+def test_activate_refuses_to_run_with_the_gil():
+    result = _run_python(
+        """
+        import quasar
+        try:
+            quasar.activate()
+        except RuntimeError:
+            print("refused", quasar._quasar.is_active())
+        """,
+        PYTHON_GIL="1",
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "refused False"
