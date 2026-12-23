@@ -37,7 +37,7 @@ are never consulted.
 **Events are off inside a callback.** CPython raises `tstate->tracing` while a
 callback runs, so code run from the callback would hide its callees from
 debuggers, coverage and our own counters. Lowering the counter around the
-compiled run restores them (spike-tested). It is private state: keep the
+compiled run restores them (checked on 3.15.3t). It is private state: keep the
 manipulation in one function and test it on every 3.15.x. With another
 monitoring tool active, do not enter by on-stack replacement at all.
 

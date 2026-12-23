@@ -11,7 +11,7 @@ quasar.activate()  # from here on, hot code is compiled to native code
 ```
 
 > **Status: pre-alpha, scaffolding only.** `activate()` records the call and
-> does nothing else yet. There is no release. See the [roadmap](#roadmap).
+> does nothing else yet. There is no stable release. See the [roadmap](#roadmap).
 
 ## Scope
 
@@ -67,8 +67,8 @@ site reach the compiled entry, including call sites the interpreter has already
 specialized; functions that are not compiled are untouched. Code that is already
 running (a long loop in a function called once, module-level code, a generator)
 is entered from a `sys.monitoring` callback, which may run native code on the
-monitored frame and set where the interpreter continues. A spike on 3.15.3t
-confirmed both paths, including four threads.
+monitored frame and set where the interpreter continues. Both paths have been
+checked on 3.15.3t, including with four threads.
 
 **Speculation.** Compiled code speculates only on what the interpreter observed
 with no counterexample, and keeps its guards. A failed guard deoptimizes: live
@@ -97,7 +97,7 @@ table.
 | **Specializing interpreter** (CPython 3.11+) | One bytecode at a time, through inline caches | Low: dispatch and reference-count traffic remain | None | It is the baseline | Kept as tier 0 and as the deoptimization target |
 | **Template / copy-and-patch baseline** (V8 Sparkplug, Deegen, the CPython 3.15 JIT's stencils) | Removes dispatch; each bytecode becomes fixed machine code | Low to moderate: nothing is optimized across bytecodes | Fastest | Easy to build | Not first; a possible later tier if warm-up matters |
 | **Tracing JIT** (LuaJIT, PyPy, the CPython 3.15 JIT) | One hot linear path, inlined across calls | High on loops with one stable path; weak on branchy, polymorphic code | Needs a recording phase | An extension has no cheap recording hook, and CPython's own JIT does not support free threading | Rejected |
-| **Basic-block versioning** (Ruby YJIT) | Type-specialized copies of blocks, created lazily as execution reaches them | Moderate to high | Very fast | Emits and patches code while threads run, i.e. shared mutable code | Rejected |
+| **Basic-block versioning** (Ruby YJIT) | Type-specialized copies of blocks, created lazily as execution reaches them | Moderate to high | Very fast | Emits and rewrites code while threads run, i.e. shared mutable code | Rejected |
 | **LLVM-backed compilation** (Numba-style) | Whatever LLVM can do, over typed code | High on typed numeric code | Slow: compile latency | Needs types we refuse to trust; heavy dependency | Rejected |
 | **Speculative method JIT** (V8 Maglev and TurboFan, JavaScriptCore DFG and FTL, HotSpot C2, CinderX, Ruby ZJIT) | The whole function, with inlined callees, as one graph | **Highest** | Slowest to pay off; tier 0 covers the gap | Compiled once, off-thread, into immutable code | **Chosen** |
 
@@ -173,15 +173,15 @@ machinery, so this design does not close that door.
 
 ## Development
 
-Builds and tests run in GitHub Actions on every push; nothing needs building
-locally. The workflow (`.github/workflows/ci.yml`) runs:
+GitHub Actions builds and tests every push and pull request. The workflow
+(`.github/workflows/ci.yml`) runs:
 
 - **lint**: clang-format, ruff.
 - **test**: both suites for the `release` and `asan` presets (ASan, UBSan and
   the integer checks), on Ubuntu 24.04 and on 26.04 (kernel 7.0; reported but
   not yet required), plus clang-tidy.
-- **wheel**: `pip install .` and the Python tests against the installed
-  package.
+- **wheel**: builds a manylinux wheel and runs the Python tests against the
+  installed package.
 
 ```
 .clang.cfg               compiler flags shared by CMake, clangd and manual use
@@ -192,10 +192,11 @@ src/                     C++: the _quasar extension module
 python/quasar/           the Python package
 tests/cpp/, tests/python/    GoogleTest and pytest suites
 tools/setup-toolchain.sh pinned Clang 23 download
+tools/release-notes.sh   change list for a release
 docs/architecture.md     design rules and invariants
 ```
 
-To build by hand anyway:
+To build locally:
 
 ```sh
 export PATH="$(tools/setup-toolchain.sh):$PATH" CC=clang CXX=clang++
@@ -208,12 +209,19 @@ Conventions: the Google style guides where they help (C++ formatting and no
 exceptions; Python at 80 columns with Google-style docstrings, enforced by
 ruff), and one rule without exceptions: comments explain *why*, not what.
 
+## Releases
+
+Pushing a `v<version>` tag that matches `version.txt` runs CI on that commit and
+then publishes a GitHub release that lists the changes, with the wheel under
+Assets (`.github/workflows/release.yml`). Install a downloaded wheel with
+`python3.15t -m pip install quasar_jit-*.whl`.
+
 ## Roadmap
 
 | Stage | Content |
 |---|---|
-| M0 Harness | CI and build (this repository's first patch); then CPython debug and TSan builds, differential and benchmark runners |
-| M1 Spikes | Hot detection; vectorcall swap and OSR redirect under load; per-thread feedback snapshot; frame push and deoptimization round trip; code allocator |
+| M0 Harness | Build, CI and releases; CPython debug and TSan builds; differential and benchmark runners |
+| M1 Prototypes | Hot detection; vectorcall swap and OSR redirect under load; per-thread feedback snapshot; frame push and deoptimization round trip; code allocator |
 | M2 Minimal compiler | Locals, arithmetic, branches, loop entry by OSR; everything else refused |
 | M3 Speculation | Ints and floats, globals, attributes, calls; guard and refcount elimination |
 | M4 Peak | Inlining, unboxing, escape analysis |
