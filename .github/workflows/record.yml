@@ -1,0 +1,61 @@
+# Keeps every run's outcome in the repository itself, as a git note on the
+# commit, so that results can be read with git alone:
+#
+#   git fetch origin refs/notes/ci:refs/notes/ci
+#   git log --notes=ci
+#
+# It is a separate workflow so that it sees finished jobs and their logs, and so
+# that its write permission stays out of ci.yml, which release.yml calls.
+name: record
+
+on:
+  workflow_run:
+    workflows: [ci, release]
+    types: [completed]
+
+permissions:
+  contents: write  # To push the note.
+  actions: read  # To read the finished run's jobs and logs.
+
+# Two runs finishing together would otherwise race to push the notes ref.
+concurrency:
+  group: record
+
+jobs:
+  note:
+    # Pushes only: a pull request's logs come from unreviewed code.
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion != 'cancelled'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # The run's commit may no longer be the newest.
+
+      - name: Add the note
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_NAME: ${{ github.event.workflow_run.name }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          RESULT: ${{ github.event.workflow_run.conclusion }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          api="repos/${GITHUB_REPOSITORY}/actions"
+          gh api "${api}/runs/${RUN_ID}/jobs?per_page=100" > jobs.json
+          {
+            echo "${RUN_NAME}: ${RESULT} ${RUN_URL}"
+            jq -r '.jobs[] | "  \(.conclusion)  \(.name)"' jobs.json
+            # For each failed job, the end of its log, where the error is.
+            for id in $(jq '.jobs[] | select(.conclusion == "failure") | .id' jobs.json); do
+              printf '\n--- log of job %s\n' "${id}"
+              gh api "${api}/jobs/${id}/logs" | tail -n 60
+            done
+          } > note.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # The ref does not exist before the first run.
+          git fetch origin refs/notes/ci:refs/notes/ci || true
+          git notes --ref=ci append --file=note.txt "${SHA}"
+          git push origin refs/notes/ci

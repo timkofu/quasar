@@ -178,10 +178,13 @@ GitHub Actions builds and tests every push and pull request. The workflow
 
 - **lint**: clang-format, ruff.
 - **test**: both suites for the `release` and `asan` presets (ASan, UBSan and
-  the integer checks), on Ubuntu 24.04 and on 26.04 (kernel 7.0; reported but
-  not yet required), plus clang-tidy.
+  the integer checks), on Ubuntu 24.04 and 26.04 (kernel 7.0), plus
+  clang-tidy.
 - **wheel**: builds a manylinux wheel and runs the Python tests against the
   installed package.
+
+`record.yml` then saves each run's outcome as a git note on the commit:
+`git fetch origin refs/notes/ci:refs/notes/ci && git log --notes=ci`.
 
 ```
 .clang.cfg               compiler flags shared by CMake, clangd and manual use

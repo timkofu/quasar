@@ -62,10 +62,7 @@ jobs:
   test:
     name: test (${{ matrix.os }}, ${{ matrix.preset }})
     runs-on: ${{ matrix.os }}
-    # ubuntu-26.04 is the target platform (Linux 7.x). Its failures are
-    # reported without failing the workflow until it has a passing run; drop
-    # this line then.
-    continue-on-error: ${{ matrix.os == 'ubuntu-26.04' }}
+    # ubuntu-26.04 is the target platform (Linux 7.x).
     strategy:
       fail-fast: false
       matrix:
