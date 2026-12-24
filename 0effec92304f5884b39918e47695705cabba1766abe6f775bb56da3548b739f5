@@ -5,3 +5,13 @@ ci: success https://github.com/timkofu/quasar/actions/runs/51540392687
   success  test (ubuntu-26.04, asan)
   success  lint
   success  test (ubuntu-24.04, asan)
+
+release: success https://github.com/timkofu/quasar/actions/runs/51540514366
+  success  version
+  success  ci / wheel
+  success  ci / test (ubuntu-24.04, release)
+  success  ci / lint
+  success  ci / test (ubuntu-26.04, asan)
+  success  ci / test (ubuntu-26.04, release)
+  success  ci / test (ubuntu-24.04, asan)
+  success  publish
