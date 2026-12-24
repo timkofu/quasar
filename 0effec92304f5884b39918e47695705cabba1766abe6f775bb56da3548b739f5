@@ -1,0 +1,7 @@
+ci: success https://github.com/timkofu/quasar/actions/runs/51540392687
+  success  wheel
+  success  test (ubuntu-26.04, release)
+  success  test (ubuntu-24.04, release)
+  success  test (ubuntu-26.04, asan)
+  success  lint
+  success  test (ubuntu-24.04, asan)
