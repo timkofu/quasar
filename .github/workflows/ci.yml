@@ -113,6 +113,57 @@ jobs:
           find src tests -name '*.cc' | xargs clang-tidy -p build/release \
             --extra-arg=-resource-dir="$(clang++ -print-resource-dir)"
 
+  # The deoptimizer writes interpreter frames by hand. Only a debug CPython
+  # checks them with the interpreter's own assertions.
+  debug-cpython:
+    name: test (ubuntu-26.04, asan, debug CPython)
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+
+      # Cached until the script changes. Kept apart from ~/.cache/quasar, which
+      # is the Clang cache.
+      - name: Cache debug CPython
+        id: cpython
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/quasar-cpython
+          key: cpython-debug-ubuntu-26.04-${{ hashFiles('tools/setup-debug-python.sh') }}
+
+      - name: Install CPython build dependencies
+        if: steps.cpython.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libssl-dev zlib1g-dev libffi-dev
+
+      # Before Clang goes on PATH: CPython is built with the system compiler.
+      - name: Build debug CPython
+        run: |
+          python="$(tools/setup-debug-python.sh)"
+          "${python}" -m pip install pytest
+          echo "DEBUG_PYTHON=${python}" >> "${GITHUB_ENV}"
+
+      - name: Cache Clang
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/quasar
+          key: clang-${{ hashFiles('tools/setup-toolchain.sh') }}
+
+      - name: Install Clang
+        run: |
+          tools/setup-toolchain.sh >> "${GITHUB_PATH}"
+          echo "CC=clang" >> "${GITHUB_ENV}"
+          echo "CXX=clang++" >> "${GITHUB_ENV}"
+
+      - name: Configure
+        run: cmake --preset asan -DPython_EXECUTABLE="${DEBUG_PYTHON}"
+
+      - name: Build
+        run: cmake --build --preset asan
+
+      - name: Test
+        run: ctest --preset asan
+
   wheel:
     runs-on: ubuntu-24.04
     steps:

@@ -18,6 +18,8 @@
 
 #include <atomic>
 
+#include "test_hooks.h"
+
 namespace {
 
 // Quasar is activated at most once per process. exchange() makes the "first
@@ -47,7 +49,10 @@ PyMethodDef methods[] = {
 
 // QUASAR_VERSION is defined by CMake from version.txt.
 int Exec(PyObject* module) {
-  return PyModule_AddStringConstant(module, "__version__", QUASAR_VERSION);
+  if (PyModule_AddStringConstant(module, "__version__", QUASAR_VERSION) != 0) {
+    return -1;
+  }
+  return quasar::AddTestHooks(module) ? 0 : -1;
 }
 
 PyModuleDef_Slot slots[] = {

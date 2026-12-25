@@ -1,7 +1,10 @@
 # The `_quasar` extension module.
-Python_add_library(_quasar MODULE WITH_SOABI module.cc)
+Python_add_library(_quasar MODULE WITH_SOABI module.cc deopt.cc test_hooks.cc)
 target_link_libraries(_quasar PRIVATE quasar_options)
-target_compile_definitions(_quasar PRIVATE QUASAR_VERSION="${QUASAR_VERSION}")
+# Py_BUILD_CORE_MODULE opens CPython's internal headers: reading and writing
+# interpreter frames has no public API.
+target_compile_definitions(_quasar PRIVATE
+  QUASAR_VERSION="${QUASAR_VERSION}" Py_BUILD_CORE_MODULE)
 
 # Build the package in the build tree, not in the source tree: the extension is
 # written next to a copy of the Python files, so tests can import it with

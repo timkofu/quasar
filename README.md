@@ -10,7 +10,7 @@ import quasar
 quasar.activate()  # from here on, hot code is compiled to native code
 ```
 
-> **Status: pre-alpha, scaffolding only.** `activate()` records the call and
+> **Status: pre-alpha, prototyping.** `activate()` records the call and
 > does nothing else yet. There is no stable release. See the [roadmap](#roadmap).
 
 ## Scope
@@ -180,6 +180,9 @@ GitHub Actions builds and tests every push and pull request. The workflow
 - **test**: both suites for the `release` and `asan` presets (ASan, UBSan and
   the integer checks), on Ubuntu 24.04 and 26.04 (kernel 7.0), plus
   clang-tidy.
+- **test (debug CPython)**: the `asan` preset against a CPython built with
+  `--with-pydebug`, whose assertions check the interpreter frames Quasar
+  writes.
 - **wheel**: builds a manylinux wheel and runs the Python tests against the
   installed package.
 
@@ -195,6 +198,7 @@ src/                     C++: the _quasar extension module
 python/quasar/           the Python package
 tests/cpp/, tests/python/    GoogleTest and pytest suites
 tools/setup-toolchain.sh pinned Clang 23 download
+tools/setup-debug-python.sh  debug CPython build; prints the interpreter's path
 tools/release-notes.sh   change list for a release
 docs/architecture.md     design rules and invariants
 ```

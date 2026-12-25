@@ -7,3 +7,8 @@
 # same check stays active for our own code, where a wrap is a real bug.
 [unsigned-integer-overflow]
 src:*/include/python3.*/*
+
+# CPython's tagged references are masked with int constants
+# (`bits & ~Py_TAG_REFCNT`), converting a negative int to uintptr_t by design.
+[implicit-integer-sign-change]
+src:*/include/python3.*/*

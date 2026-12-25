@@ -83,10 +83,11 @@ check after every safepoint together cover it.
    checks.
 10. **Symbols.** CPython is built with `-fvisibility=hidden`. Exported and
     usable: `_PyEval_StopTheWorld`, `_PyType_LookupRefAndVersion`,
-    `_PyCode_GetTLBC`, frame push and pop, `_PyEval_EvalFrameDefault`. Not
-    exported: `_PyType_LookupStackRefAndVersion`, `_PyObject_GC_Link`,
-    `_PyMem_FreeDelayed`, `_Py_qsbr_advance`. Code reclamation is therefore
-    ours to build. Re-check with `nm -D` on every 3.15.x.
+    `_PyCode_GetTLBC`, frame push and pop, `_PyEval_EvalFrameDefault`,
+    `_Py_Instrument`. Not exported: `_PyType_LookupStackRefAndVersion`,
+    `_PyObject_GC_Link`, `_PyMem_FreeDelayed`, `_Py_qsbr_advance`. Code
+    reclamation is therefore ours to build. Re-check with `nm -D` on every
+    3.15.x.
 
 ## Code lifecycle
 
@@ -103,10 +104,19 @@ check after every safepoint together cover it.
    flag. Running code checks the flag at safepoints, after calls and after
    decrefs that could run finalizers. Memory is freed only after a
    stop-the-world shows no frame still uses it.
-5. Every compiled activation has a real `_PyInterpreterFrame`. Deoptimization
-   writes values back and sets `instr_ptr` and `stackpointer`; then, if entered
-   by vectorcall, it calls `_PyEval_EvalFrameDefault`, and if entered from a
-   monitoring callback it simply returns.
+5. Every compiled activation has a real `_PyInterpreterFrame`, in the state a
+   call leaves it in at `RESUME`: arguments bound, cells made, free variables
+   copied. Its `instr_ptr` must be past the instructions before `RESUME`, or
+   `sys._getframe()` and tracebacks skip it. Deoptimization stores every new
+   value before releasing any old one (a decref can run any code) and sets
+   `instr_ptr` and `stackpointer`. A frame entered from a monitoring callback
+   then just returns. A frame entered by vectorcall has skipped `RESUME`, so
+   deoptimization does that work: it moves the frame to this thread's bytecode
+   copy and instruments stale code. It then unlinks the frame from
+   `tstate->current_frame` and calls `_PyEval_EvalFrame` (the default
+   evaluator, or a PEP 523 one), which links it again. That call counts the
+   frame against the recursion limit, so compiled code that counted it must
+   give the count back first.
 6. Never compile while attached to the interpreter, and never hold a plain
    mutex across a call that can detach.
 
@@ -121,9 +131,10 @@ check after every safepoint together cover it.
 - **Stress modes, from the first compiler milestone:** compile on first call,
   fail every guard, a hostile thread running `gc.collect()` and mutating types
   and globals, forced invalidation. An IR verifier runs after every pass.
-- **Sanitizers.** ASan, UBSan and the integer checks run on every commit. TSan
-  needs a CPython built with it and cannot see generated code; a test mode that
-  emits `__tsan_*` calls is worth considering.
+- **Sanitizers.** ASan, UBSan and the integer checks run on every commit, also
+  against a debug CPython for its frame assertions. TSan needs a CPython built
+  with it and cannot see generated code; a test mode that emits `__tsan_*`
+  calls is worth considering.
 - **Scaling.** Report throughput(N threads) / throughput(1 thread) next to the
   interpreter's, and fail CI if the JIT scales worse. Benchmarks: pyperformance,
   `Tools/ftscalingbench`, and our own.
