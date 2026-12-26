@@ -41,7 +41,7 @@ call generic helpers.
    Quasar does not compile or no longer trusts          <-----------+
         |  a function or loop gets hot (sys.monitoring counters)    |
         v                                                           |
- snapshot, briefly stop-the-world:                                  |
+ snapshot, on the thread that got hot:                                  |
    bytecode, this thread's inline caches, versions of what the      |
    code depends on; watchers armed                                  |
         |                                                           |

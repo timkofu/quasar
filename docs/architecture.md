@@ -12,9 +12,11 @@ the evidence that it no longer holds.
 into typed forms with inline caches (type versions, dictionary-keys versions,
 function versions). In the free-threaded build each thread executes its own copy
 of a code object's bytecode (`co_tlbc`), created unspecialized, so what one
-thread learned another has not. The compiler reads the triggering thread's copy,
-may merge others, and takes the snapshot under stop-the-world. The
-free-threaded specializer is also narrower than the GIL build's: some forms need
+thread learned another has not (though a new thread inherits the copy of a
+finished one). The compiler reads the triggering thread's copy, which needs no
+stop-the-world: only the owner specializes it, and `sys.monitoring` rewrites
+bytecode only with the world stopped. Reading another thread's copy, to merge
+it in, would need one. The free-threaded specializer is also narrower than the GIL build's: some forms need
 a uniquely referenced iterator or deferred reference counting on a descriptor,
 and globals are not specialized while their dictionaries are locked. Annotations
 are never consulted.

@@ -5,6 +5,7 @@
 #include <span>
 
 #include "deopt.h"
+#include "feedback.h"
 #include "hot_detection.h"
 #include "internal/pycore_frame.h"   // struct _frame
 #include "internal/pycore_tstate.h"  // _PyThreadStateImpl
@@ -209,6 +210,25 @@ PyObject* StopDetecting(PyObject* /*module*/, PyObject* /*unused*/) {
   Py_RETURN_NONE;
 }
 
+// The snapshot as bytes, laid out like co_code.
+PyObject* SnapshotFeedbackBytes(PyObject* /*module*/, PyObject* code) {
+  if (!PyCode_Check(code)) {
+    PyErr_SetString(PyExc_TypeError, "expected a code object");
+    return nullptr;
+  }
+  auto* object = reinterpret_cast<PyCodeObject*>(code);
+  const auto size = static_cast<std::size_t>(Py_SIZE(object));
+  PyObject* bytes = PyBytes_FromStringAndSize(
+      nullptr, static_cast<Py_ssize_t>(size * sizeof(_Py_CODEUNIT)));
+  if (bytes == nullptr) {
+    return nullptr;
+  }
+  SnapshotFeedback(
+      PyThreadState_Get(), object,
+      {reinterpret_cast<_Py_CODEUNIT*>(PyBytes_AS_STRING(bytes)), size});
+  return bytes;
+}
+
 PyMethodDef methods[] = {
     {"deopt_on_call", DeoptOnCall, METH_VARARGS,
      "deopt_on_call(func, state): each call of func enters a frame, gets\n"
@@ -224,6 +244,8 @@ PyMethodDef methods[] = {
      "detect_hot(sink, threshold): calls sink(function, None) or\n"
      "sink(code, loop_header_offset) for sites that run threshold times."},
     {"stop_detecting", StopDetecting, METH_NOARGS, "Ends detect_hot()."},
+    {"snapshot_feedback", SnapshotFeedbackBytes, METH_O,
+     "This thread's type feedback for a code object, laid out like co_code."},
     {nullptr, nullptr, 0, nullptr},
 };
 

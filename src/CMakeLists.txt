@@ -1,6 +1,6 @@
 # The `_quasar` extension module.
 Python_add_library(_quasar MODULE WITH_SOABI module.cc deopt.cc hot_detection.cc
-  test_hooks.cc)
+  feedback.cc test_hooks.cc)
 target_link_libraries(_quasar PRIVATE quasar_options)
 # Py_BUILD_CORE_MODULE opens CPython's internal headers: reading and writing
 # interpreter frames has no public API.
