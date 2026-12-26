@@ -1,0 +1,5 @@
+# The interpreter looks up the module's entry point and nothing else.
+{
+  global: PyInit__quasar;
+  local: *;
+};

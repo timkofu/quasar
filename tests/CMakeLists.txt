@@ -5,7 +5,8 @@
 include(GoogleTest)
 
 add_executable(quasar_cpp_tests
-  cpp/asmjit_smoke_test.cc cpp/hot_counters_test.cc)
+  cpp/asmjit_smoke_test.cc cpp/code_cache_test.cc cpp/hot_counters_test.cc
+  "${PROJECT_SOURCE_DIR}/src/code_cache.cc")
 target_include_directories(quasar_cpp_tests PRIVATE "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(quasar_cpp_tests PRIVATE
   quasar_options asmjit::asmjit GTest::gtest_main)

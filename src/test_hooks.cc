@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <span>
 
+#include "code_hooks.h"
 #include "deopt.h"
 #include "feedback.h"
 #include "hot_detection.h"
@@ -254,7 +255,7 @@ PyMethodDef methods[] = {
 bool AddTestHooks(PyObject* module) {
   // Only the capsule's name matters; the pointer just has to be non-null.
   static char null_target = 0;
-  return PyModule_AddFunctions(module, methods) == 0 &&
+  return PyModule_AddFunctions(module, methods) == 0 && AddCodeHooks(module) &&
          PyModule_Add(module, "NULL",
                       PyCapsule_New(&null_target, kNullName, nullptr)) == 0;
 }

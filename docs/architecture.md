@@ -104,17 +104,26 @@ check after every safepoint together cover it.
 1. Published code is immutable. Inline caches are data: an immutable record
    behind one pointer, swapped atomically, frozen once megamorphic.
 2. Code memory is a dual-mapped `memfd` (a writable and an executable view of
-   the same pages). There is no `mprotect` flipping, whose TLB shootdowns hit
-   every thread. AsmJit's allocator supports dual mapping.
+   the same pages), from AsmJit's allocator. There is no `mprotect` flipping,
+   whose TLB shootdowns hit every thread. Freed memory is filled with `int3`.
 3. Call `membarrier` with `SYNC_CORE` before publishing: on a strict reading of
    the x86 manuals a thread must serialize its instruction stream after code is
    written under it
    ([discussion](https://lore.kernel.org/lkml/CALCETrV_0+1S6PTxY20ex5au8oNz5TVxn+HXvxta-ZVv03nckQ@mail.gmail.com/)).
-4. Invalidation restores the function's vectorcall and sets the code's invalid
-   flag. Running code checks the flag at safepoints, after calls and after
-   decrefs that could run finalizers. Memory is freed only after a
-   stop-the-world shows no frame still uses it.
-5. Every compiled activation has a real `_PyInterpreterFrame`, in the state a
+4. Each entry into compiled code is recorded on its thread (`Activation`, two
+   thread-local writes). A retired block is freed only during a stop-the-world
+   that finds it in no thread's record. Interpreter frames cannot answer this:
+   the evaluator unlinks a resumed frame and then drops its references, which
+   can reach a safepoint while the compiled caller has yet to be returned to,
+   and a frame does not say which version of the code it entered.
+5. The two views stay shared across `fork()`. From a fork on, parent and child
+   never write or free the pages that existed before it, and each allocates its
+   own.
+6. Replacing a function's code is one atomic store: its vectorcall stays, so
+   recompiling stops no thread. Invalidation empties that slot, restores the
+   vectorcall and sets the code's invalid flag. Running code checks the flag at
+   safepoints, after calls and after decrefs that could run finalizers.
+7. Every compiled activation has a real `_PyInterpreterFrame`, in the state a
    call leaves it in at `RESUME`: arguments bound, cells made, free variables
    copied. Its `instr_ptr` must be past the instructions before `RESUME`, or
    `sys._getframe()` and tracebacks skip it. Deoptimization stores every new
@@ -127,7 +136,7 @@ check after every safepoint together cover it.
    evaluator, or a PEP 523 one), which links it again. That call counts the
    frame against the recursion limit, so compiled code that counted it must
    give the count back first.
-6. Never compile while attached to the interpreter, and never hold a plain
+8. Never compile while attached to the interpreter, and never hold a plain
    mutex across a call that can detach.
 
 ## Testing and measurement
