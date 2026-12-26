@@ -34,6 +34,14 @@ are never consulted.
 - Quasar's tool id is `sys.monitoring.OPTIMIZER_ID`. Higher ids are called
   first, so it runs before debuggers and coverage tools.
 
+**Hot detection** counts `PY_START` and backward `JUMP` events in one shared
+table of atomic counters and returns `DISABLE` once a site is hot, which
+bounds the shared writes. It was chosen over periodic stop-the-world stack
+sampling by measurement (3.15.3t, 2 cores): about 23 ns per counted event and
+none after disabling, against pauses of 3 to 4 ms per sample once busy threads
+and the sampler outnumbered the cores. A disabled location stays disabled
+across `free_tool_id()`; only `sys.monitoring.restart_events()` re-arms it.
+
 **Events are off inside a callback.** CPython raises `tstate->tracing` while a
 callback runs, so code run from the callback would hide its callees from
 debuggers, coverage and our own counters. Lowering the counter around the
@@ -142,9 +150,6 @@ check after every safepoint together cover it.
 
 ## Open questions
 
-- Hot detection: `sys.monitoring` counters (needed for on-stack replacement
-  anyway) against periodic stop-the-world stack sampling for call heat. Decide
-  by measurement in M1.
 - CPU baseline: whether to require a minimum x86-64 level (for example AVX2 and
   BMI2) and refuse to activate below it.
 - Whether a baseline template tier is ever needed (see the README).

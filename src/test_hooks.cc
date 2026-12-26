@@ -5,6 +5,7 @@
 #include <span>
 
 #include "deopt.h"
+#include "hot_detection.h"
 #include "internal/pycore_frame.h"   // struct _frame
 #include "internal/pycore_tstate.h"  // _PyThreadStateImpl
 
@@ -185,6 +186,29 @@ PyObject* TaggedInt(PyObject* /*module*/, PyObject* arg) {
       kTaggedIntName, nullptr);
 }
 
+PyObject* DetectHot(PyObject* /*module*/, PyObject* args) {
+  PyObject* sink = nullptr;
+  unsigned int threshold = 0;
+  if (PyArg_ParseTuple(args, "OI", &sink, &threshold) == 0) {
+    return nullptr;
+  }
+  if (threshold == 0) {
+    PyErr_SetString(PyExc_ValueError, "the threshold must be at least 1");
+    return nullptr;
+  }
+  if (!StartHotDetection(sink, threshold)) {
+    return nullptr;
+  }
+  Py_RETURN_NONE;
+}
+
+PyObject* StopDetecting(PyObject* /*module*/, PyObject* /*unused*/) {
+  if (!StopHotDetection()) {
+    return nullptr;
+  }
+  Py_RETURN_NONE;
+}
+
 PyMethodDef methods[] = {
     {"deopt_on_call", DeoptOnCall, METH_VARARGS,
      "deopt_on_call(func, state): each call of func enters a frame, gets\n"
@@ -196,6 +220,10 @@ PyMethodDef methods[] = {
      "Whether a frame runs this thread's copy of its bytecode."},
     {"tagged_int", TaggedInt, METH_O,
      "A stack entry holding a tagged integer."},
+    {"detect_hot", DetectHot, METH_VARARGS,
+     "detect_hot(sink, threshold): calls sink(function, None) or\n"
+     "sink(code, loop_header_offset) for sites that run threshold times."},
+    {"stop_detecting", StopDetecting, METH_NOARGS, "Ends detect_hot()."},
     {nullptr, nullptr, 0, nullptr},
 };
 

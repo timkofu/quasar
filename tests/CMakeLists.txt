@@ -4,7 +4,9 @@
 
 include(GoogleTest)
 
-add_executable(quasar_cpp_tests cpp/asmjit_smoke_test.cc)
+add_executable(quasar_cpp_tests
+  cpp/asmjit_smoke_test.cc cpp/hot_counters_test.cc)
+target_include_directories(quasar_cpp_tests PRIVATE "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(quasar_cpp_tests PRIVATE
   quasar_options asmjit::asmjit GTest::gtest_main)
 # PRE_TEST: list the tests when CTest runs, not while building, so a sanitizer
