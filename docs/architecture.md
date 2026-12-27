@@ -102,6 +102,16 @@ check after every safepoint together cover it.
     reclamation is therefore ours to build. Re-check with `nm -D` on every
     3.15.x.
 
+## The compiler's IR
+
+`co_code` becomes basic blocks of SSA instructions, and one invariant keeps the
+first tier simple: the live values of a block are the frame's operand stack, in
+the interpreter's order. Every value has a home the garbage collector already
+walks, edges need no moves, and the interpreter can take over at a bytecode
+boundary with nothing to rebuild. What the builder does not understand it
+refuses, so the code stays interpreted. A verifier checks what code generation
+relies on, including that every loop passes a periodic check.
+
 ## Code lifecycle
 
 1. Published code is immutable. Inline caches are data: an immutable record

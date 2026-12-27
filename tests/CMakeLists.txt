@@ -6,8 +6,13 @@ include(GoogleTest)
 
 add_executable(quasar_cpp_tests
   cpp/asmjit_smoke_test.cc cpp/code_cache_test.cc cpp/hot_counters_test.cc
-  "${PROJECT_SOURCE_DIR}/src/code_cache.cc")
+  cpp/ir_test.cc "${PROJECT_SOURCE_DIR}/src/code_cache.cc"
+  "${PROJECT_SOURCE_DIR}/src/ir_builder.cc"
+  "${PROJECT_SOURCE_DIR}/src/ir_verifier.cc")
+# The IR uses CPython's opcode numbers, from headers that need no Python.h.
 target_include_directories(quasar_cpp_tests PRIVATE "${PROJECT_SOURCE_DIR}/src")
+target_include_directories(quasar_cpp_tests SYSTEM PRIVATE
+  ${Python_INCLUDE_DIRS})
 target_link_libraries(quasar_cpp_tests PRIVATE
   quasar_options asmjit::asmjit GTest::gtest_main)
 # PRE_TEST: list the tests when CTest runs, not while building, so a sanitizer
