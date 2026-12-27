@@ -5,7 +5,9 @@ are hashed, so the tests look only for their own functions among the reports.
 """
 
 import dis
+import subprocess
 import sys
+import textwrap
 import threading
 
 import pytest
@@ -157,3 +159,93 @@ def test_taken_tool_id_is_an_error(detect):
 def test_zero_threshold_is_refused(detect):
     with pytest.raises(ValueError):
         detect(0)
+
+
+def _opname(func, offset):
+    """The instruction at `offset` as it runs, instrumentation included."""
+    return dis.opname[func.__code__._co_code_adaptive[offset]]
+
+
+def test_a_forward_jump_is_disabled_only_once_it_is_hot(detect):
+    # Disabling an event stops the world, so code that runs a few times must
+    # not cause it.
+    def func(flag):
+        x = (1 if flag else 2) + flag
+        while flag > 9:
+            flag -= 1
+        return x
+
+    jump = next(
+        i.offset
+        for i in dis.get_instructions(func)
+        if i.opname == "JUMP_FORWARD"
+    )
+    reports = detect(10)
+    func(True)
+    assert _opname(func, jump) == "INSTRUMENTED_JUMP_FORWARD"
+    for _ in range(20):
+        func(True)
+    assert _opname(func, jump) == "JUMP_FORWARD"
+    # A forward jump closes no loop, however hot.
+    assert _count(reports, func.__code__) == 0
+
+
+def _event_ids(*events):
+    return [event.bit_length() - 1 for event in events]
+
+
+def test_events_fired_from_c_are_not_taken_for_the_caller(detect):
+    # Extensions such as Cython fire events themselves, for their own code.
+    testcapi = pytest.importorskip("_testcapi")
+    codelike = testcapi.CodeLike(2)
+    ids = _event_ids(monitoring.events.PY_START, monitoring.events.JUMP)
+
+    def fire():
+        testcapi.monitoring_enter_scope(codelike, *ids)
+        try:
+            testcapi.fire_event_py_start(codelike, 0)
+            testcapi.fire_event_jump(codelike, 1, 0)  # Backward.
+        finally:
+            testcapi.monitoring_exit_scope()
+
+    reports = detect(1)
+    fire()
+    assert _count(reports, fire) == 1  # Its own call, not the fired event.
+    assert _count(reports, codelike) == 0
+
+
+def test_an_event_fired_without_a_python_frame_is_ignored():
+    pytest.importorskip("_testcapi")
+    # A crash here would take the test run with it, hence the subprocess.
+    code = textwrap.dedent("""
+        import functools, sys, _testcapi
+        from quasar import _quasar
+        codelike = _testcapi.CodeLike(1)
+        reports = []
+        _quasar.detect_hot(lambda *report: reports.append(report), 1)
+        start = sys.monitoring.events.PY_START.bit_length() - 1
+        _testcapi.monitoring_enter_scope(codelike, start)
+        _testcapi.call_in_temporary_c_thread(
+            functools.partial(_testcapi.fire_event_py_start, codelike, 0))
+        _testcapi.monitoring_exit_scope()
+        print(reports)
+    """)
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.stdout.strip() == "[]", result.stderr
+
+
+@pytest.mark.parametrize("args", [(), (None,), (None, "x", "y")])
+def test_the_callbacks_reject_arguments_monitoring_would_not_pass(detect, args):
+    # register_callback() hands the old callback to whoever replaces it.
+    detect(10)
+    for event in (monitoring.events.PY_START, monitoring.events.JUMP):
+        callback = monitoring.register_callback(
+            monitoring.OPTIMIZER_ID, event, None
+        )
+        with pytest.raises(TypeError):
+            callback(*args)

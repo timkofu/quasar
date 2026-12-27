@@ -38,7 +38,10 @@ are never consulted.
 
 **Hot detection** counts `PY_START` and backward `JUMP` events in one shared
 table of atomic counters and returns `DISABLE` once a site is hot, which
-bounds the shared writes. It was chosen over periodic stop-the-world stack
+bounds the shared writes. `DISABLE` on a jump stops the world (about 4 ms per
+location with four busy threads on 2 cores), so forward jumps, which raise the
+same event, are counted too and disabled only when hot. Events that extensions
+fire through the C API are disabled and ignored. It was chosen over periodic stop-the-world stack
 sampling by measurement (3.15.3t, 2 cores): about 23 ns per counted event and
 none after disabling, against pauses of 3 to 4 ms per sample once busy threads
 and the sampler outnumbered the cores. A disabled location stays disabled

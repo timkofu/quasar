@@ -13,20 +13,19 @@ constinit HotCounters counters;
 // The callbacks' `self` is the tuple (sink, sys.monitoring.DISABLE). Binding it
 // to the functions, not to globals, keeps it alive for a callback still running
 // on another thread while detection stops.
-//
-// Counts `site` and, if that made it hot, reports (target, offset).
-PyObject* Count(PyObject* self, std::uintptr_t site, PyObject* target,
-                PyObject* offset) {
-  if (!counters.Tick(site)) {
-    Py_RETURN_NONE;
-  }
+PyObject* Disable(PyObject* self) {
+  return Py_NewRef(PyTuple_GET_ITEM(self, 1));
+}
+
+// Reports (target, offset), then asks for no more events from this location.
+PyObject* Report(PyObject* self, PyObject* target, PyObject* offset) {
   PyObject* result = PyObject_CallFunctionObjArgs(PyTuple_GET_ITEM(self, 0),
                                                   target, offset, nullptr);
   if (result == nullptr) {
     return nullptr;
   }
   Py_DECREF(result);
-  return Py_NewRef(PyTuple_GET_ITEM(self, 1));
+  return Disable(self);
 }
 
 // A site is the code object's address plus an offset into its bytecode, which
@@ -36,25 +35,70 @@ std::uintptr_t Site(PyObject* code, int offset) {
          static_cast<std::uintptr_t>(offset);
 }
 
-// PY_START(code, instruction_offset). A C function pushes no frame, so the
-// current frame is the one that is starting, which names the function.
-PyObject* OnStart(PyObject* self, PyObject* const* args, Py_ssize_t /*nargs*/) {
-  PyObject* code = args[0];
+// sys.monitoring always passes the right arguments, but register_callback()
+// hands a callback to whoever replaces it, so these can be called with
+// anything. Keeps an error that is already set.
+PyObject* BadArguments() {
+  if (PyErr_Occurred() == nullptr) {
+    PyErr_SetString(PyExc_TypeError,
+                    "expected the arguments of a monitoring event");
+  }
+  return nullptr;
+}
+
+// The current frame if it is running `code`, else nullptr. The interpreter's
+// events always name the code of the current frame. Extensions (Cython, say)
+// fire events for code of their own through the C API, which pushes no frame:
+// the current one is then their Python caller's, or the thread's empty base.
+// Only asked once a site is hot, so that counting pays nothing for it.
+const _PyInterpreterFrame* FrameRunning(PyObject* code) {
   const _PyInterpreterFrame* frame = PyThreadState_Get()->current_frame;
-  return Count(self, Site(code, 0),
-               PyStackRef_AsPyObjectBorrow(frame->f_funcobj), Py_None);
+  if (!PyCode_Check(code) ||
+      PyStackRef_AsPyObjectBorrow(frame->f_executable) != code) {
+    return nullptr;
+  }
+  return frame;
+}
+
+// PY_START(code, instruction_offset).
+PyObject* OnStart(PyObject* self, PyObject* const* args, Py_ssize_t nargs) {
+  if (nargs != 2) {
+    return BadArguments();
+  }
+  PyObject* code = args[0];
+  if (!counters.Tick(Site(code, 0))) {
+    Py_RETURN_NONE;
+  }
+  const _PyInterpreterFrame* frame = FrameRunning(code);
+  if (frame == nullptr) {
+    return Disable(self);
+  }
+  return Report(self, PyStackRef_AsPyObjectBorrow(frame->f_funcobj), Py_None);
 }
 
 // JUMP(code, instruction_offset, destination_offset).
-PyObject* OnJump(PyObject* self, PyObject* const* args, Py_ssize_t /*nargs*/) {
-  const int source = PyLong_AsInt(args[1]);
-  const int destination = PyLong_AsInt(args[2]);
-  // A forward jump closes no loop: never ask about it again.
-  if (destination > source) {
-    return Py_NewRef(PyTuple_GET_ITEM(self, 1));
+PyObject* OnJump(PyObject* self, PyObject* const* args, Py_ssize_t nargs) {
+  if (nargs != 3) {
+    return BadArguments();
   }
-  // Counted by the loop header, so that all its back-edges add up.
-  return Count(self, Site(args[0], destination), args[0], args[2]);
+  PyObject* code = args[0];
+  const int source = PyLong_AsInt(args[1]);
+  const int destination = source < 0 ? -1 : PyLong_AsInt(args[2]);
+  if (destination < 0) {
+    return BadArguments();
+  }
+  // A forward jump closes no loop, so it is never reported. Its event is still
+  // only disabled once the code proves hot: DISABLE stops the world, which
+  // takes milliseconds while threads are busy, and counting takes nanoseconds.
+  // A loop is counted by its header, so that all its back-edges add up.
+  const bool forward = destination > source;
+  if (!counters.Tick(Site(code, forward ? source : destination))) {
+    Py_RETURN_NONE;
+  }
+  if (forward || FrameRunning(code) == nullptr) {
+    return Disable(self);
+  }
+  return Report(self, code, args[2]);
 }
 
 PyMethodDef on_start = {"quasar_on_start", _PyCFunction_CAST(OnStart),

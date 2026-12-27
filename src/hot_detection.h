@@ -3,8 +3,10 @@
 //
 // Calls are counted on PY_START and loops on backward JUMPs. A location that
 // becomes hot has its event disabled, so code that has been decided on runs as
-// it would without monitoring. Counting needs no instrumentation of our own,
-// and on-stack replacement needs these events anyway.
+// it would without monitoring. Forward jumps raise the same event: they are
+// counted only to be disabled once hot, never reported. Counting needs no
+// instrumentation of our own, and on-stack replacement needs these events
+// anyway.
 
 #ifndef QUASAR_SRC_HOT_DETECTION_H_
 #define QUASAR_SRC_HOT_DETECTION_H_

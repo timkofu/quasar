@@ -6,8 +6,8 @@
 // That costs a compilation sooner than needed, never correctness.
 //
 // The counters are shared between threads although compiled hot paths must not
-// write shared memory: a site is only counted until it is reported, after which
-// its monitoring event is disabled, so the writes per site are bounded. Keeping
+// write shared memory: a site is only counted until it is hot, after which its
+// monitoring event is disabled, so the writes per site are bounded. Keeping
 // the counts per thread would instead never heat a site that many short-lived
 // threads each run a few times.
 
@@ -57,9 +57,11 @@ class HotCounters {
     return product >> (64U - kSlotBits);
   }
 
+  // Every Tick() reads the threshold: the counts start a cache line further, so
+  // that no thread's counting takes that line away from the others.
   std::atomic<std::uint32_t> threshold_{1};
-  std::array<std::atomic<std::uint32_t>, std::size_t{1U} << kSlotBits>
-      counts_{};
+  alignas(64) std::array<std::atomic<std::uint32_t>,
+                         std::size_t{1U} << kSlotBits> counts_{};
 };
 
 }  // namespace quasar
