@@ -49,6 +49,13 @@ int Call(const std::atomic<const CodeBlock*>& slot, Hook* hook = Nothing,
   return quasar::Invoke<Code>(*active.block(), hook, argument);
 }
 
+TEST(CodeCacheTest, SizesItselfByTheMemoryTheProcessMayUse) {
+  constexpr std::uint64_t kGiB = std::uint64_t{1} << 30U;
+  static_assert(CodeCache::CapacityFor(0) == std::size_t{4} << 20U);
+  static_assert(CodeCache::CapacityFor(8 * kGiB) == std::size_t{16} << 20U);
+  static_assert(CodeCache::CapacityFor(512 * kGiB) == std::size_t{256} << 20U);
+}
+
 TEST(CodeCacheTest, PublishedCodeRuns) {
   CodeCache cache(kCapacity);
   const std::atomic<const CodeBlock*> slot = Publish(cache, 7).value();

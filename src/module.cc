@@ -18,6 +18,7 @@
 
 #include <atomic>
 
+#include "hardware.h"
 #include "test_hooks.h"
 
 namespace {
@@ -29,7 +30,8 @@ std::atomic<bool> active{false};
 
 PyObject* Activate(PyObject* /*module*/, PyObject* /*unused*/) {
   if (!active.exchange(true, std::memory_order_acq_rel)) {
-    // One-time setup (hooks, compiler threads) goes here once it exists.
+    // One-time setup. What gets sized by the hardware takes it from here.
+    quasar::Machine();
   }
   Py_RETURN_NONE;
 }

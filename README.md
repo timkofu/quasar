@@ -10,8 +10,9 @@ import quasar
 quasar.activate()  # from here on, hot code is compiled to native code
 ```
 
-> **Status: pre-alpha, prototyping.** `activate()` records the call and
-> does nothing else yet. There is no stable release. See the [roadmap](#roadmap).
+> **Status: pre-alpha, prototyping.** `activate()` records the call, reads
+> the machine's hardware and does nothing else yet. There is no stable release.
+> See the [roadmap](#roadmap).
 
 ## Scope
 

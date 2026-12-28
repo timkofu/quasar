@@ -112,6 +112,24 @@ boundary with nothing to rebuild. What the builder does not understand it
 refuses, so the code stays interpreted. A verifier checks what code generation
 relies on, including that every loop passes a periodic check.
 
+## The machine
+
+The hardware is read once, at `activate()` (`src/hardware.h`): the CPU's vector
+and register extensions that the kernel saves, the caches, the CPUs and memory
+this process may use (affinity and cgroup limits) and, where udev or the EDAC
+driver publishes them, the kind and speed of RAM. Nothing needs privileges.
+Whatever is sized or chosen by the hardware takes it from there:
+
+| Read | Decides |
+|---|---|
+| Memory the process may use | how much code is kept before old code must be reclaimed |
+| Vector width and registers (AVX2, AVX-512, APX) | vectorized loops and register allocation (not yet written) |
+| L1, L2 and L3 | how far to inline and unroll, and how loops over data are blocked (not yet written) |
+| CPUs | how many compiler threads run beside the program (not yet written) |
+
+The clock and the kind of RAM are reported and decide nothing: neither changes
+which instructions run best.
+
 ## Code lifecycle
 
 1. Published code is immutable. Inline caches are data: an immutable record

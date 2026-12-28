@@ -7,6 +7,7 @@
 #include "code_hooks.h"
 #include "deopt.h"
 #include "feedback.h"
+#include "hardware.h"
 #include "hot_detection.h"
 #include "internal/pycore_frame.h"   // struct _frame
 #include "internal/pycore_tstate.h"  // _PyThreadStateImpl
@@ -230,6 +231,28 @@ PyObject* SnapshotFeedbackBytes(PyObject* /*module*/, PyObject* code) {
   return bytes;
 }
 
+PyObject* Bool(bool value) { return PyBool_FromLong(value ? 1 : 0); }
+
+PyObject* DescribeHardware(PyObject* /*module*/, PyObject* /*unused*/) {
+  const Hardware& machine = Machine();
+  const auto size = [](const Cache& cache) {
+    return static_cast<Py_ssize_t>(cache.size);
+  };
+  // "N" takes over the references that Bool() returns.
+  return Py_BuildValue(
+      "{s:s,s:I,s:I,s:I,s:I,s:I,s:N,s:N,s:N,s:N,"
+      "s:n,s:n,s:n,s:n,s:I,s:k,s:k,s:s,s:I}",
+      "cpu", machine.cpu.c_str(), "cpus", machine.cpus, "mhz", machine.mhz,
+      "general_registers", machine.general_registers, "vector_registers",
+      machine.vector_registers, "vector_bits", machine.vector_bits, "avx",
+      Bool(machine.avx), "avx2", Bool(machine.avx2), "avx512",
+      Bool(machine.avx512), "apx", Bool(machine.apx), "l1d", size(machine.l1d),
+      "l1i", size(machine.l1i), "l2", size(machine.l2), "l3", size(machine.l3),
+      "cache_line", machine.l1d.line, "memory", machine.memory, "memory_limit",
+      machine.memory_limit, "memory_type", machine.memory_type.c_str(),
+      "memory_mts", machine.memory_mts);
+}
+
 PyMethodDef methods[] = {
     {"deopt_on_call", DeoptOnCall, METH_VARARGS,
      "deopt_on_call(func, state): each call of func enters a frame, gets\n"
@@ -247,6 +270,8 @@ PyMethodDef methods[] = {
     {"stop_detecting", StopDetecting, METH_NOARGS, "Ends detect_hot()."},
     {"snapshot_feedback", SnapshotFeedbackBytes, METH_O,
      "This thread's type feedback for a code object, laid out like co_code."},
+    {"hardware", DescribeHardware, METH_NOARGS,
+     "What Quasar found out about this machine."},
     {nullptr, nullptr, 0, nullptr},
 };
 

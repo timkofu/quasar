@@ -8,6 +8,7 @@
 #include <new>
 
 #include "code_cache.h"
+#include "hardware.h"
 #include "internal/pycore_ceval.h"     // _PyEval_StopTheWorld
 #include "internal/pycore_function.h"  // _PyFunction_Vectorcall
 
@@ -17,7 +18,6 @@ namespace {
 // The function attribute that holds its Slot.
 constexpr char kSlotName[] = "__quasar_code__";
 constexpr char kCapsuleName[] = "quasar.slot";
-constexpr std::size_t kCapacity = std::size_t{1U} << 22U;
 
 // The code of one function. A call reads it without a lock.
 using Slot = std::atomic<const CodeBlock*>;
@@ -26,7 +26,8 @@ using Code = PyObject*(PyObject* body);
 
 CodeCache& Cache() {
   // Never destroyed: threads may still be running its code at exit.
-  static auto* const cache = new CodeCache(kCapacity);
+  static auto* const cache =
+      new CodeCache(CodeCache::CapacityFor(Machine().memory_limit));
   return *cache;
 }
 

@@ -22,6 +22,7 @@
 
 #include <asmjit/core.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -49,6 +50,13 @@ enum class CodeCacheError : std::uint8_t {
 // across anything that can block on the interpreter.
 class CodeCache {
  public:
+  // A capacity for a process that may use `memory` bytes: a 512th of it, so
+  // that code is no burden on a small container and a large server is not
+  // forever stopping the world to make room.
+  static constexpr std::size_t CapacityFor(std::uint64_t memory) {
+    return std::clamp<std::uint64_t>(memory / 512, std::uint64_t{4} << 20U,
+                                     std::uint64_t{256} << 20U);
+  }
   // `capacity` caps the bytes of code memory in use.
   explicit CodeCache(std::size_t capacity);
   // No block may be running or referred to.
