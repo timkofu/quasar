@@ -1,11 +1,11 @@
 # Third-party code, fetched at configure time and pinned. AsmJit is the only
-# runtime dependency (the x86-64 assembler and executable-memory allocator);
+# runtime dependency (the x64 assembler and executable-memory allocator);
 # GoogleTest is for the tests only. SYSTEM marks their headers as system
 # headers so that our strict warning flags do not fire inside them.
 include(FetchContent)
 
 # AsmJit has no stable release line, so it is pinned by commit (2026-11-25).
-# Only the x86-64 assembler and the executable-memory allocator are needed: the
+# Only the x64 assembler and the executable-memory allocator are needed: the
 # JIT has its own IR and register allocator, so AsmJit's Builder and Compiler
 # layers stay out (and with them the code for other architectures). No shallow
 # clone: a commit that is no longer a branch tip cannot be fetched shallowly.

@@ -1,4 +1,4 @@
-# Quasar: a JIT compiler for free-threaded CPython 3.15 on x86-64 Linux.
+# Quasar: a JIT compiler for free-threaded CPython 3.15 on x64 Linux.
 #
 # The build is strict on purpose. Quasar emits machine code that depends on
 # CPython's exact object layouts, so an unsupported compiler, platform or
@@ -21,19 +21,26 @@ set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
 # --- Supported environment --------------------------------------------------
 
+# The machine is checked first: nothing the user installs can change it.
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux"
+   OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
+  message(FATAL_ERROR
+    "Quasar targets x64 Linux only, found "
+    "${CMAKE_SYSTEM_NAME}/${CMAKE_SYSTEM_PROCESSOR}.")
+endif()
+# 64-bit only. The name above is the machine's; this is what is being built,
+# which a -m32 toolchain on a 64-bit machine would change.
+if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+  message(FATAL_ERROR
+    "Quasar is 64-bit only; this toolchain builds 32-bit code.")
+endif()
+
 if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang"
    OR CMAKE_CXX_COMPILER_VERSION VERSION_LESS 23)
   message(FATAL_ERROR
     "Quasar needs Clang >= 23, found ${CMAKE_CXX_COMPILER_ID} "
     "${CMAKE_CXX_COMPILER_VERSION}. Run tools/setup-toolchain.sh, put the "
     "printed bin/ directory on PATH and configure with CXX=clang++.")
-endif()
-
-if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux"
-   OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
-  message(FATAL_ERROR
-    "Quasar targets x86-64 Linux only, found "
-    "${CMAKE_SYSTEM_NAME}/${CMAKE_SYSTEM_PROCESSOR}.")
 endif()
 
 # v0.1 supports exactly CPython 3.15. The range keeps 3.16 out until it has

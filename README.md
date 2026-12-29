@@ -2,7 +2,7 @@
 
 [![ci](https://github.com/timkofu/quasar/actions/workflows/ci.yml/badge.svg)](https://github.com/timkofu/quasar/actions/workflows/ci.yml)
 
-A JIT compiler for free-threaded CPython 3.15 on x86-64 Linux.
+A JIT compiler for free-threaded CPython 3.15 on x64 Linux.
 
 ```python
 import quasar
@@ -20,7 +20,7 @@ Quasar is narrow on purpose:
 
 - **CPython 3.15, free-threaded build** (`python3.15t`). Newer versions come
   after v0.1 works.
-- **x86-64 Linux, kernel 7.x.** Nothing else is supported or planned.
+- **x64 Linux, kernel 7.x.** 64-bit only. Nothing else is supported or planned.
 - **Stock interpreter.** Quasar is an extension module: no CPython fork and no
   copy of the interpreter.
 - **No trust in type hints.** They can be wrong. Quasar compiles what the
@@ -49,7 +49,7 @@ call generic helpers.
         v  background thread, detached from the interpreter         |
  SSA control-flow-graph IR -> speculate on feedback ->              |
    inline, remove guards and refcounts, unbox ->                    |
-   register allocation -> x86-64 machine code (AsmJit)              |
+   register allocation -> x64 machine code (AsmJit)                 |
         |                                                           |
         v                                                           |
  publish: serialize instruction streams (membarrier), revalidate    |
@@ -141,7 +141,7 @@ machinery, so this design does not close that door.
 
 **Evidence**
 
-- CPython 3.15's JIT gives 7-8% geomean on x86-64 Linux
+- CPython 3.15's JIT gives 7-8% geomean on x64 Linux
   ([What's New](https://github.com/python/cpython/blob/v3.15.3/Doc/whatsnew/3.15.rst)),
   and does not work on free-threaded builds
   ([gh-133171](https://github.com/python/cpython/issues/133171)). Its roadmap,
@@ -167,7 +167,7 @@ machinery, so this design does not close that door.
 
 ## Requirements
 
-- Linux on x86-64, kernel 7.x targeted.
+- Linux on x64, kernel 7.x targeted. 32-bit builds and interpreters are refused.
 - CPython 3.15 free-threaded build. Tested on 3.15.3.
 - To build from source: Clang 23 or newer and CMake 3.28 or newer.
   `tools/setup-toolchain.sh` installs the pinned Clang, checksummed.

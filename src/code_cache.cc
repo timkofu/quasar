@@ -128,7 +128,7 @@ std::expected<const CodeBlock*, CodeCacheError> CodeCache::Publish(
                        [&](asmjit::JitAllocator::Span& out) noexcept {
                          return code.copy_flattened_data(out.rw(), out.size());
                        }) == Error::kOk &&
-      // x86 asks a core to serialize before it runs code another core wrote.
+      // A core must serialize before it runs code that another core wrote.
       Membarrier(MEMBARRIER_CMD_PRIVATE_EXPEDITED_SYNC_CORE);
   if (!written) {
     allocator->release(span.rx());

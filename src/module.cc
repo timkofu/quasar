@@ -21,6 +21,13 @@
 #include "hardware.h"
 #include "test_hooks.h"
 
+// Quasar puts 64-bit machine code into a 64-bit process. CMakeLists.txt
+// refuses anything else; this holds for a build that does not go through it.
+#ifndef __x86_64__
+#error "Quasar is x64 only"
+#endif
+static_assert(sizeof(void*) == 8, "Quasar is 64-bit only");
+
 namespace {
 
 // Quasar is activated at most once per process. exchange() makes the "first

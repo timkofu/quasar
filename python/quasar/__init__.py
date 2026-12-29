@@ -1,4 +1,4 @@
-"""Quasar: a JIT compiler for free-threaded CPython 3.15 on x86-64 Linux.
+"""Quasar: a JIT compiler for free-threaded CPython 3.15 on x64 Linux.
 
 Usage:
 
@@ -8,11 +8,16 @@ Usage:
 From that call on, hot code in the process is compiled to native code. Code
 that Quasar cannot handle keeps running in the interpreter, unchanged.
 
-Status: pre-alpha. The JIT does not exist yet; activate() only records that it
-was called.
+Status: pre-alpha. activate() records the call, reads the machine's hardware
+and does nothing else yet.
 """
 
 import sys
+
+# Quasar is 64-bit only. This comes before the extension module is imported: a
+# 32-bit interpreter could not load it, and the loader's error says less.
+if sys.maxsize <= 2**32:
+    raise ImportError("Quasar needs a 64-bit (x64) Python; this one is 32-bit.")
 
 from quasar import _quasar
 

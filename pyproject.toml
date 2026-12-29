@@ -7,7 +7,7 @@ build-backend = "scikit_build_core.build"
 # The import name is unaffected: `import quasar`.
 name = "quasar-jit"
 dynamic = ["version"]
-description = "A JIT compiler for free-threaded CPython 3.15 on x86-64 Linux."
+description = "A JIT compiler for free-threaded CPython 3.15 on x64 Linux."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]

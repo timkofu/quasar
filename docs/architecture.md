@@ -138,8 +138,8 @@ which instructions run best.
    the same pages), from AsmJit's allocator. There is no `mprotect` flipping,
    whose TLB shootdowns hit every thread. Freed memory is filled with `int3`.
 3. Call `membarrier` with `SYNC_CORE` before publishing: on a strict reading of
-   the x86 manuals a thread must serialize its instruction stream after code is
-   written under it
+   the Intel and AMD manuals a thread must serialize its instruction stream
+   after code is written under it
    ([discussion](https://lore.kernel.org/lkml/CALCETrV_0+1S6PTxY20ex5au8oNz5TVxn+HXvxta-ZVv03nckQ@mail.gmail.com/)).
 4. Each entry into compiled code is recorded on its thread (`Activation`, two
    thread-local writes). A retired block is freed only during a stop-the-world
@@ -192,6 +192,6 @@ which instructions run best.
 
 ## Open questions
 
-- CPU baseline: whether to require a minimum x86-64 level (for example AVX2 and
+- CPU baseline: whether to require a minimum x64 level (for example AVX2 and
   BMI2) and refuse to activate below it.
 - Whether a baseline template tier is ever needed (see the README).

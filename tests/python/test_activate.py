@@ -29,6 +29,18 @@ def _run_python(code, **env):
     )
 
 
+def test_a_32_bit_interpreter_is_refused():
+    # The refusal has to be Quasar's own, raised before the extension module is
+    # loaded. sys.maxsize is how an interpreter's word size is told.
+    result = _run_python("""
+        import sys
+        sys.maxsize = 2**31 - 1
+        import quasar
+    """)
+    assert result.returncode != 0
+    assert "64-bit" in result.stderr
+
+
 def test_import_keeps_gil_disabled():
     # The whole point of Quasar is free threading. If _quasar stops declaring
     # Py_MOD_GIL_NOT_USED, importing it silently turns the GIL back on.

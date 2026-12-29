@@ -29,7 +29,7 @@ struct Hardware {
   unsigned vector_bits = 128;
   bool avx = false;
   bool avx2 = false;
-  bool avx512 = false;  // F, BW, CD, DQ and VL, as x86-64-v4 has them
+  bool avx512 = false;  // F, BW, CD, DQ and VL: every element size, every width
   bool apx = false;
   Cache l1d;
   Cache l1i;
