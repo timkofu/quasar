@@ -51,10 +51,15 @@ bool PrepareToResume(PyThreadState* tstate, _PyInterpreterFrame* frame);
 void RestoreFrame(_PyInterpreterFrame* frame, int offset,
                   std::span<_PyStackRef> locals, std::span<_PyStackRef> stack);
 
-// Runs a prepared, restored frame in the interpreter, which pops it. `frame`
-// must be the current frame. Returns what the function returns, or nullptr with
-// the exception it raised.
-PyObject* Resume(PyThreadState* tstate, _PyInterpreterFrame* frame);
+// Runs a frame in the interpreter, which pops it. `frame` must be the current
+// frame. Returns what the function returns, or nullptr with the exception it
+// raised.
+//
+// Normally the frame goes on at its instruction, and has to have been prepared.
+// With `raised`, an exception is already set, raised by that instruction: the
+// interpreter adds the frame to the traceback and unwinds it.
+PyObject* Resume(PyThreadState* tstate, _PyInterpreterFrame* frame,
+                 bool raised = false);
 
 }  // namespace quasar
 

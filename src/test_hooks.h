@@ -1,5 +1,5 @@
 // Private functions of `_quasar` through which the Python tests drive parts of
-// the JIT that have no compiled code to drive them yet.
+// the JIT one at a time.
 //
 // They trust their caller: a wrong bytecode offset or stack crashes the
 // interpreter.

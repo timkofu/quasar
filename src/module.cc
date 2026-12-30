@@ -1,9 +1,10 @@
 // The `_quasar` extension module: Quasar's entry point into CPython.
 //
 // It stays thin on purpose. This file owns what faces the interpreter (module
-// definition, argument handling, one-time setup in activate()). JIT logic will
-// live in separate files that do not include Python.h, so it can be unit
-// tested without an interpreter.
+// definition, argument handling, one-time setup in activate()). The parts of
+// the JIT that need no interpreter (the IR, the code cache, finding out what
+// the hardware is) do not include Python.h, so they are unit tested without
+// one.
 //
 // Two slots below are load-bearing; do not drop them as boilerplate:
 //

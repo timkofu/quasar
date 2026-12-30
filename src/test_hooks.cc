@@ -4,13 +4,16 @@
 #include <cstdint>
 #include <span>
 
-#include "code_hooks.h"
+#include "compiler.h"
 #include "deopt.h"
 #include "feedback.h"
 #include "hardware.h"
 #include "hot_detection.h"
-#include "internal/pycore_frame.h"   // struct _frame
-#include "internal/pycore_tstate.h"  // _PyThreadStateImpl
+#include "internal/pycore_frame.h"            // struct _frame
+#include "internal/pycore_opcode_metadata.h"  // _PyOpcode_OpName
+#include "internal/pycore_tstate.h"           // _PyThreadStateImpl
+#include "record.h"
+#include "runtime.h"
 
 namespace quasar {
 namespace {
@@ -231,6 +234,86 @@ PyObject* SnapshotFeedbackBytes(PyObject* /*module*/, PyObject* code) {
   return bytes;
 }
 
+// Raises what says why there is no code.
+void RaiseNotCompiled(Compiled outcome, const Record& record) {
+  switch (outcome) {
+    case Compiled::kRefused: {
+      const ir::Refusal& why = record.refusal;
+      if (why.opcode == 0) {
+        PyErr_SetString(PyExc_RuntimeError, why.reason);
+      } else {
+        PyErr_Format(PyExc_RuntimeError, "%s: %s at offset %u", why.reason,
+                     _PyOpcode_OpName[why.opcode],
+                     why.offset * unsigned{sizeof(_Py_CODEUNIT)});
+      }
+      return;
+    }
+    case Compiled::kBusy:
+      PyErr_SetString(PyExc_RuntimeError, "another thread is compiling it");
+      return;
+    case Compiled::kNoRoom:
+      PyErr_SetString(PyExc_RuntimeError, "the code cache is full");
+      return;
+    case Compiled::kFailed:  // the exception is set
+    case Compiled::kDone:
+      return;
+  }
+}
+
+PyObject* CompileFunction(PyObject* /*module*/, PyObject* args) {
+  PyObject* func = nullptr;
+  long long deopt_after = 0;  // NOLINT(google-runtime-int): "L".
+  if (PyArg_ParseTuple(args, "O!|L", &PyFunction_Type, &func, &deopt_after) ==
+      0) {
+    return nullptr;
+  }
+  // Held across the compile, during which func may be given other code.
+  auto* code =
+      reinterpret_cast<PyCodeObject*>(Py_NewRef(PyFunction_GET_CODE(func)));
+  PyObject* result = nullptr;
+  if (Record* record = EnsureRecord(code)) {
+    Discard(*record);
+    const Compiled outcome =
+        Compile(code, *record, {.deopt_after = deopt_after});
+    if (outcome == Compiled::kDone) {
+      Install(reinterpret_cast<PyFunctionObject*>(func));
+      result = Py_NewRef(Py_None);
+    } else {
+      RaiseNotCompiled(outcome, *record);
+    }
+  }
+  Py_DECREF(code);
+  return result;
+}
+
+PyObject* DiscardFunction(PyObject* /*module*/, PyObject* func) {
+  if (!PyFunction_Check(func)) {
+    PyErr_SetString(PyExc_TypeError, "expected a function");
+    return nullptr;
+  }
+  auto* code = reinterpret_cast<PyCodeObject*>(PyFunction_GET_CODE(func));
+  if (Record* record = RecordOf(code)) {
+    Discard(*record);
+  }
+  Uninstall(reinterpret_cast<PyFunctionObject*>(func));
+  Py_RETURN_NONE;
+}
+
+PyObject* Stats(PyObject* /*module*/, PyObject* /*unused*/) {
+  const Tally& counts = Counts();
+  return Py_BuildValue("{s:k,s:k,s:k}", "compiled", counts.compiled.load(),
+                       "refused", counts.refused.load(), "deopts",
+                       counts.deopts.load());
+}
+
+PyObject* Reclaim(PyObject* /*module*/, PyObject* /*unused*/) {
+  return PyLong_FromSize_t(ReclaimCode());
+}
+
+PyObject* CodeBytes(PyObject* /*module*/, PyObject* /*unused*/) {
+  return PyLong_FromSize_t(SharedCodeCache().bytes_used());
+}
+
 PyObject* Bool(bool value) { return PyBool_FromLong(value ? 1 : 0); }
 
 PyObject* DescribeHardware(PyObject* /*module*/, PyObject* /*unused*/) {
@@ -272,6 +355,19 @@ PyMethodDef methods[] = {
      "This thread's type feedback for a code object, laid out like co_code."},
     {"hardware", DescribeHardware, METH_NOARGS,
      "What Quasar found out about this machine."},
+    {"compile", CompileFunction, METH_VARARGS,
+     "compile(func, deopt_after=0): compiles func's code, anew if it has "
+     "code,\n"
+     "and sends calls of func to it. With deopt_after=n the code deoptimizes\n"
+     "at the nth bytecode boundary it passes."},
+    {"discard", DiscardFunction, METH_O,
+     "Drops func's compiled code and gives func its own code back."},
+    {"stats", Stats, METH_NOARGS,
+     "How many code objects were compiled and refused, and how many calls\n"
+     "deoptimized."},
+    {"reclaim_code", Reclaim, METH_NOARGS,
+     "Frees replaced code that is not running; returns how many blocks wait."},
+    {"code_bytes", CodeBytes, METH_NOARGS, "Bytes of code memory in use."},
     {nullptr, nullptr, 0, nullptr},
 };
 
@@ -280,7 +376,7 @@ PyMethodDef methods[] = {
 bool AddTestHooks(PyObject* module) {
   // Only the capsule's name matters; the pointer just has to be non-null.
   static char null_target = 0;
-  return PyModule_AddFunctions(module, methods) == 0 && AddCodeHooks(module) &&
+  return PyModule_AddFunctions(module, methods) == 0 &&
          PyModule_Add(module, "NULL",
                       PyCapsule_New(&null_target, kNullName, nullptr)) == 0;
 }

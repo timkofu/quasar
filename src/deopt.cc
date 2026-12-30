@@ -41,24 +41,29 @@ bool InitCells(_PyInterpreterFrame* frame) {
   return true;
 }
 
-}  // namespace
-
-void LeaveFrame(PyThreadState* tstate, _PyInterpreterFrame* frame) {
-  // Unlink first: clearing runs finalizers, which must not see a frame that is
-  // half destroyed (CPython gh-99729).
-  tstate->current_frame = frame->previous;
-  _PyEval_FrameClearAndPop(tstate, frame);
+// Whether a call passes exactly the positional parameters and there is nothing
+// to collect, so that the arguments are the first locals as they stand.
+bool IsPlainCall(const PyCodeObject* code, std::size_t nargs,
+                 const PyObject* kwnames) {
+  return kwnames == nullptr &&
+         nargs == static_cast<std::size_t>(code->co_argcount) &&
+         code->co_kwonlyargcount == 0 &&
+         (static_cast<unsigned>(code->co_flags) &
+          (unsigned{CO_VARARGS} | unsigned{CO_VARKEYWORDS})) == 0;
 }
 
-_PyInterpreterFrame* EnterFrame(PyThreadState* tstate, PyFunctionObject* func,
-                                PyObject* const* args, std::size_t nargs,
-                                PyObject* kwnames) {
+// Pushes a frame and binds the arguments the way CPython does for any call:
+// defaults, *args, **kwargs and the errors. Returns nullptr with an exception
+// set.
+_PyInterpreterFrame* BindArguments(PyThreadState* tstate,
+                                   PyFunctionObject* func,
+                                   PyObject* const* args, std::size_t nargs,
+                                   PyObject* kwnames) {
   const std::size_t total =
       nargs + (kwnames == nullptr
                    ? 0
                    : static_cast<std::size_t>(PyTuple_GET_SIZE(kwnames)));
-  // Binding arguments (defaults, *args, **kwargs and the errors) is CPython's
-  // job. It consumes the references it is given, so make new ones, and keep
+  // CPython consumes the references it is given, so make new ones, and keep
   // small calls away from the allocator.
   std::array<_PyStackRef, 8> small;
   _PyStackRef* refs = small.data();
@@ -78,18 +83,48 @@ _PyInterpreterFrame* EnterFrame(PyThreadState* tstate, PyFunctionObject* func,
   if (refs != small.data()) {
     PyMem_Free(refs);
   }
-  if (frame == nullptr) {
-    return nullptr;
+  return frame;
+}
+
+}  // namespace
+
+void LeaveFrame(PyThreadState* tstate, _PyInterpreterFrame* frame) {
+  // Unlink first: clearing runs finalizers, which must not see a frame that is
+  // half destroyed (CPython gh-99729).
+  tstate->current_frame = frame->previous;
+  _PyEval_FrameClearAndPop(tstate, frame);
+}
+
+_PyInterpreterFrame* EnterFrame(PyThreadState* tstate, PyFunctionObject* func,
+                                PyObject* const* args, std::size_t nargs,
+                                PyObject* kwnames) {
+  auto* code = reinterpret_cast<PyCodeObject*>(func->func_code);
+  _PyInterpreterFrame* frame = nullptr;
+  if (IsPlainCall(code, nargs, kwnames) &&
+      _PyThreadState_HasStackSpace(tstate, code->co_framesize)) {
+    frame = _PyFrame_PushUnchecked(
+        tstate, PyStackRef_FromPyObjectNew(reinterpret_cast<PyObject*>(func)),
+        static_cast<int>(nargs), tstate->current_frame);
+    for (std::size_t i = 0; i < nargs; ++i) {
+      frame->localsplus[i] = PyStackRef_FromPyObjectNew(args[i]);
+    }
+  } else {
+    frame = BindArguments(tstate, func, args, nargs, kwnames);
+    if (frame == nullptr) {
+      return nullptr;
+    }
+    code = _PyFrame_GetCode(frame);
   }
   // From here the garbage collector sees the frame's references.
   tstate->current_frame = frame;
-  if (!InitCells(frame)) {
+  if ((code->co_ncellvars != 0 || code->co_nfreevars != 0) &&
+      !InitCells(frame)) {
     LeaveFrame(tstate, frame);
     return nullptr;
   }
   // sys._getframe() and tracebacks skip a frame that has not reached its
   // RESUME.
-  frame->instr_ptr += _PyFrame_GetCode(frame)->_co_firsttraceable;
+  frame->instr_ptr += code->_co_firsttraceable;
   return frame;
 }
 
@@ -146,12 +181,13 @@ void RestoreFrame(_PyInterpreterFrame* frame, int offset,
   }
 }
 
-PyObject* Resume(PyThreadState* tstate, _PyInterpreterFrame* frame) {
+PyObject* Resume(PyThreadState* tstate, _PyInterpreterFrame* frame,
+                 bool raised) {
   // The interpreter links the frame itself, above an entry frame of its own.
   tstate->current_frame = frame->previous;
   // As when resuming a generator, an installed frame evaluator (PEP 523) is
   // honoured.
-  return _PyEval_EvalFrame(tstate, frame, /*throwflag=*/0);
+  return _PyEval_EvalFrame(tstate, frame, /*throwflag=*/raised ? 1 : 0);
 }
 
 }  // namespace quasar

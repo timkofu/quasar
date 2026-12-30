@@ -1,4 +1,4 @@
-"""Generated code in a running interpreter: entered, replaced and freed."""
+"""Compiled code in a running interpreter: entered, replaced and freed."""
 
 import gc
 import os
@@ -12,92 +12,100 @@ import pytest
 from quasar import _quasar
 
 
-def _target():
-    """A function whose interpreted form is told apart by passing -1."""
-
-    def target(body):
-        return body(-1)
-
-    return target
+def _fresh():
+    """A function with a code object of its own."""
+    namespace = {}
+    exec("def add(a, b):\n    return a + b", namespace)
+    return namespace["add"]
 
 
-def _same(number):
-    return number
+def _deopts():
+    return _quasar.stats()["deopts"]
 
 
-def test_calls_run_the_generated_code_until_it_is_removed():
-    target = _target()
-    # Enough calls for the interpreter to specialize the call site.
-    assert {target(_same) for _ in range(1000)} == {-1}
-    for number in (1, 2):
-        _quasar.install_code(target, number)
-        assert {target(_same) for _ in range(1000)} == {number}
-    _quasar.remove_code(target)
-    assert target(_same) == -1
-    _quasar.install_code(target, 3)
-    assert target(_same) == 3
-    _quasar.remove_code(target)
+def _settled():
+    """Frees what earlier code left behind; returns the code memory in use."""
+    gc.collect()
     assert _quasar.reclaim_code() == 0
-    assert _quasar.code_bytes() == 0
+    return _quasar.code_bytes()
+
+
+def test_calls_run_the_compiled_code_until_it_is_discarded():
+    add = _fresh()
+    # Enough calls for the interpreter to specialize the call site.
+    assert {add(1, 2) for _ in range(1000)} == {3}
+    # deopt_after=1 gives away that compiled code was entered.
+    _quasar.compile(add, 1)
+    before = _deopts()
+    assert {add(1, 2) for _ in range(1000)} == {3}
+    assert _deopts() == before + 1
+    _quasar.compile(add, 1)
+    _quasar.discard(add)
+    assert add(1, 2) == 3
+    assert _deopts() == before + 1
 
 
 def test_code_replaced_while_it_runs_is_kept():
-    target = _target()
-    _quasar.install_code(target, 1)
+    add = _fresh()
+    _settled()
 
-    def replace(number):
-        _quasar.install_code(target, 2)
-        assert _quasar.reclaim_code() == 1
-        assert target(_same) == 2
-        return number
+    class Replaces:
+        def __add__(self, other):
+            _quasar.discard(add)
+            assert _quasar.reclaim_code() == 1
+            _quasar.compile(add)
+            assert add(1, 2) == 3
+            return "survived"
 
-    assert target(replace) == 1
+    _quasar.compile(add)
+    assert add(Replaces(), None) == "survived"
     assert _quasar.reclaim_code() == 0
-    _quasar.remove_code(target)
 
 
 def test_a_dropped_function_gives_its_code_back():
-    target = _target()
-    _quasar.install_code(target, 1)
-    del target
-    gc.collect()
-    assert _quasar.reclaim_code() == 0
-    assert _quasar.code_bytes() == 0
+    empty = _settled()
+    add = _fresh()
+    _quasar.compile(add)
+    assert _quasar.code_bytes() > empty
+    del add
+    assert _settled() == empty
 
 
 def test_holds_up_while_four_threads_call_and_the_code_changes():
-    target = _target()
+    def total(n, step):
+        s = 0
+        while n:
+            s += step
+            n -= 1
+        return s
+
     done = threading.Event()
     failures = []
     start = threading.Barrier(5)
 
-    def body(number):
-        # Sleeping leaves the thread detached with the code still running.
-        time.sleep(0)
-        return number
+    class Sleeps:
+        def __radd__(self, other):
+            # Leaves the thread detached with the code still running.
+            time.sleep(0)
+            return other + 1
 
     def work():
         start.wait()
-        last = 0
+        step = Sleeps()
         while not done.is_set():
-            for _ in range(100):
-                number = target(body)
-                if number == -1:
-                    continue
-                if number < last:
-                    failures.append((last, number))
-                last = number
+            for _ in range(20):
+                if total(10, 3) != 30 or total(10, step) != 10:
+                    failures.append(True)
 
     workers = [threading.Thread(target=work) for _ in range(4)]
     for worker in workers:
         worker.start()
     start.wait()
     try:
-        for number in range(1, 2001):
-            _quasar.install_code(target, number)
-            if number % 100 == 0:
-                _quasar.remove_code(target)
-                gc.collect()
+        for round_ in range(1000):
+            _quasar.compile(total, round_ % 40)
+            if round_ % 50 == 0:
+                _quasar.discard(total)
             _quasar.reclaim_code()
     finally:
         done.set()
@@ -105,26 +113,27 @@ def test_holds_up_while_four_threads_call_and_the_code_changes():
             worker.join()
     assert not failures
     assert _quasar.reclaim_code() == 0
-    assert _quasar.code_bytes() == 0
 
 
 def test_a_forked_child_leaves_the_parents_code_alone():
-    target = _target()
-    _quasar.install_code(target, 1)
+    add = _fresh()
+    _quasar.compile(add)
     child = os.fork()
     if child == 0:
         ok = False
         try:
-            ok = target(_same) == 1
-            _quasar.install_code(target, 2)
-            ok = ok and _quasar.reclaim_code() == 0 and target(_same) == 2
+            ok = add(1, 2) == 3
+            _quasar.compile(add, 1)
+            before = _deopts()
+            ok = ok and add(2, 3) == 5 and _deopts() == before + 1
+            ok = ok and _quasar.reclaim_code() == 0
         finally:
             os._exit(0 if ok else 1)
     _, status = os.waitpid(child, 0)
     assert os.waitstatus_to_exitcode(status) == 0
-    assert target(_same) == 1
-    _quasar.remove_code(target)
-    assert _quasar.reclaim_code() == 0
+    before = _deopts()
+    assert add(1, 2) == 3
+    assert _deopts() == before
 
 
 @pytest.mark.skipif(shutil.which("nm") is None, reason="needs binutils")

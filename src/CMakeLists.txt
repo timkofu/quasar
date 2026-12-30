@@ -1,6 +1,7 @@
 # The `_quasar` extension module.
 Python_add_library(_quasar MODULE WITH_SOABI module.cc deopt.cc hot_detection.cc
-  feedback.cc hardware.cc code_cache.cc code_hooks.cc test_hooks.cc)
+  feedback.cc hardware.cc code_cache.cc ir_builder.cc ir_verifier.cc codegen.cc
+  record.cc runtime.cc compiler.cc test_hooks.cc)
 target_link_libraries(_quasar PRIVATE quasar_options asmjit::asmjit)
 # AsmJit and the C++ library's templates would otherwise export their symbols,
 # for any other copy of them in the process to bind to.

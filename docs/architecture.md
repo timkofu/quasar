@@ -27,7 +27,10 @@ are never consulted.
   `CALL_PY_*` for a non-default vectorcall, and the unspecialized `CALL`,
   `CALL_KW` and `CALL_FUNCTION_EX` paths require the default one before
   inlining. Each swap is a stop-the-world operation, so swap only when a
-  function has been compiled, never at function creation.
+  function has been compiled, never at function creation. A compiled function
+  borrows its arguments from the caller, as any callee reached through
+  vectorcall does, so an argument it rebinds lives until the call returns,
+  where the interpreter would free it at once.
 - *Running frames:* a `sys.monitoring` callback on `JUMP`, `PY_START` or
   `PY_RESUME` can run native code on the monitored frame, set
   `frame->instr_ptr` and return; the interpreter continues there. Enabling
@@ -69,11 +72,14 @@ check after every safepoint together cover it.
    live reference held only in a register or native stack slot across a
    safepoint is a use-after-free. Spill to the `_PyInterpreterFrame` and set
    `stackpointer` before anything that can collect, run Python or block.
-2. **Safepoints.** Poll `tstate->eval_breaker` at entry and on every back-edge
-   and call `_Py_HandlePending`. A loop without a poll hangs every
-   stop-the-world. Use the single comparison the interpreter's `_RESUME_CHECK`
-   uses (`eval_breaker` against the code's instrumentation version): it covers
-   pending requests and newly enabled instrumentation.
+2. **Safepoints.** Poll `tstate->eval_breaker` at entry, on every back-edge and
+   before returning, and call `_Py_HandlePending`. A loop without a poll hangs
+   every stop-the-world. One comparison, of `eval_breaker` with the
+   instrumentation version last seen with no tool watching, covers pending
+   requests and newly enabled instrumentation. Events set on one code object
+   change no version, so they are read from it. Compiled code raises no events:
+   it also checks both after anything that can run Python code, and leaves for
+   the interpreter at the next bytecode boundary once a tool watches.
 3. **No shared writes on hot paths.** Reference counting is biased, deferred,
    immortal or per-thread (`_Py_THREAD_INCREF_OBJECT` for heap types and code).
    [CinderX PR #216](https://github.com/facebookincubator/cinderx/pull/216)
@@ -111,6 +117,13 @@ walks, edges need no moves, and the interpreter can take over at a bytecode
 boundary with nothing to rebuild. What the builder does not understand it
 refuses, so the code stays interpreted. A verifier checks what code generation
 relies on, including that every loop passes a periodic check.
+
+Compiling is meant to be cheap in memory as well as time. Each compilation has
+one arena, freed in one step. Instructions and blocks are contiguous arrays
+that refer to each other by 32-bit index, what is known about them goes into
+arrays rather than hash maps, and one table says what each operation takes and
+leaves. The work runs detached from the interpreter, and the machine code goes
+into a cache whose byte limit comes from the machine's memory.
 
 ## The machine
 

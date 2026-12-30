@@ -60,4 +60,5 @@ convention = "google"
 
 [tool.ruff.lint.per-file-ignores]
 # Test names say what they check; a docstring on each would only repeat them.
-"tests/**" = ["D103"]
+# The same goes for the methods of the small classes the tests stand in.
+"tests/**" = ["D102", "D103", "D105", "D107"]
