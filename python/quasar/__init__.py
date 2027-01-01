@@ -8,8 +8,9 @@ Usage:
 From that call on, hot code in the process is compiled to native code. Code
 that Quasar cannot handle keeps running in the interpreter, unchanged.
 
-Status: pre-alpha. activate() records the call, reads the machine's hardware
-and does nothing else yet.
+Status: pre-alpha. Hot functions and loops of local variables, constants,
+operators and branches are compiled, without type specialization yet; the rest
+stays interpreted.
 """
 
 import sys
@@ -36,6 +37,8 @@ def activate() -> None:
             rather than run in a configuration nobody tests. Typical causes
             are PYTHON_GIL=1, -X gil=1, or an imported extension module that
             does not declare support for free threading.
+        ValueError: Another tool holds sys.monitoring.OPTIMIZER_ID, which
+            Quasar finds hot code with.
     """
     # sys._is_gil_enabled() is the documented way to ask; the leading
     # underscore marks it as CPython-specific, which is fine: Quasar is too.

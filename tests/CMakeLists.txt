@@ -6,7 +6,7 @@ include(GoogleTest)
 
 add_executable(quasar_cpp_tests
   cpp/asmjit_smoke_test.cc cpp/code_cache_test.cc cpp/hardware_test.cc
-  cpp/hot_counters_test.cc cpp/ir_test.cc
+  cpp/hot_counters_test.cc cpp/ir_test.cc cpp/pointer_map_test.cc
   "${PROJECT_SOURCE_DIR}/src/code_cache.cc"
   "${PROJECT_SOURCE_DIR}/src/hardware.cc"
   "${PROJECT_SOURCE_DIR}/src/ir_builder.cc"

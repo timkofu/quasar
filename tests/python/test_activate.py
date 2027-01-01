@@ -5,9 +5,6 @@ import subprocess
 import sys
 import textwrap
 
-import quasar
-from quasar import _quasar
-
 
 def _run_python(code, **env):
     """Runs `code` in a fresh interpreter and returns the CompletedProcess.
@@ -52,10 +49,35 @@ def test_import_keeps_gil_disabled():
     assert result.stdout.strip() == "False"
 
 
+# Activation lasts as long as the process, so each of these runs in one of its
+# own.
 def test_activate_is_idempotent():
-    quasar.activate()
-    quasar.activate()
-    assert _quasar.is_active()
+    result = _run_python("""
+        import quasar
+        quasar.activate()
+        quasar.activate()
+        print(quasar._quasar.is_active())
+    """)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "True"
+
+
+def test_activate_needs_the_monitoring_id_of_an_optimizer():
+    result = _run_python("""
+        import sys
+        import quasar
+        monitoring = sys.monitoring
+        monitoring.use_tool_id(monitoring.OPTIMIZER_ID, "another")
+        try:
+            quasar.activate()
+        except ValueError:
+            print("refused", quasar._quasar.is_active())
+        monitoring.free_tool_id(monitoring.OPTIMIZER_ID)
+        quasar.activate()
+        print(quasar._quasar.is_active())
+    """)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split() == ["refused", "False", "True"]
 
 
 def test_activate_refuses_to_run_with_the_gil():

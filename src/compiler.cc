@@ -146,11 +146,12 @@ Compiled Build(PyCodeObject* code, Record& record,
   };
   const Layout layout = RuntimeLayout();
   const Helpers helpers = RuntimeHelpers();
-  const CodegenInput input{.layout = layout,
-                           .helpers = helpers,
-                           .constants = constants,
-                           .locals = shape.locals,
-                           .stress = options.deopt_after > 0};
+  const CodegenInput input{
+      .layout = layout,
+      .helpers = helpers,
+      .constants = constants,
+      .locals = shape.locals,
+      .stress = options.deopt_after > 0 || options.stress > 0};
   const std::span bytecode(
       reinterpret_cast<const std::uint8_t*>(PyBytes_AS_STRING(bytes)),
       static_cast<std::size_t>(PyBytes_GET_SIZE(bytes)));
@@ -192,7 +193,14 @@ Compiled Build(PyCodeObject* code, Record& record,
     return Compiled::kFailed;
   }
   // Before the block: a call that sees it may run it at once.
-  record.countdown.store(options.deopt_after, std::memory_order_relaxed);
+  record.stress.store(options.stress, std::memory_order_relaxed);
+  record.countdown.store(
+      options.stress > 0
+          ? static_cast<std::int64_t>(
+                1 + Counts().compiled.load(std::memory_order_relaxed) %
+                        options.stress)
+          : options.deopt_after,
+      std::memory_order_relaxed);
   record.block.store(*published, std::memory_order_release);
   return Compiled::kDone;
 }

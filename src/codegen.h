@@ -20,8 +20,7 @@
 
 namespace quasar {
 
-// Why compiled code returned. It is all that it returns: values are in the
-// frame.
+// Why compiled code returned.
 enum class ExitStatus : std::uint8_t {
   kReturned,     // the result is on top of the frame's stack
   kDeoptimized,  // the interpreter is to go on from the frame
@@ -29,11 +28,25 @@ enum class ExitStatus : std::uint8_t {
   kNotEntered,  // nothing ran: no entry fits the frame's state
 };
 
+// What compiled code returns, in rax. Values are not part of it: they are in
+// the frame.
+struct Exit {
+  ExitStatus status = ExitStatus::kNotEntered;
+  // After kDeoptimized: 1 + the code unit of the instruction that ran before
+  // the one the frame is left at, or 0 if that is not known. The interpreter
+  // needs it to raise a line event that falls between the two.
+  std::uint32_t previous = 0;
+};
+
+// The code builds it in rax by hand.
+static_assert(sizeof(Exit) == sizeof(std::uint64_t) &&
+              offsetof(Exit, status) == 0 && offsetof(Exit, previous) == 4);
+
 // The type of compiled code. `entry_offset` is 0 to start a call, or the code
 // unit of a loop header to enter the frame's loop there. `bytecode` is the one
 // the frame's instr_ptr points into.
-using CompiledCode = ExitStatus(void* frame, void* tstate, const void* bytecode,
-                                std::uint64_t entry_offset, void* record);
+using CompiledCode = Exit(void* frame, void* tstate, const void* bytecode,
+                          std::uint64_t entry_offset, void* record);
 
 // Byte offsets of what generated code reads and writes.
 struct Layout {

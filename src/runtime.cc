@@ -13,6 +13,7 @@
 #include "internal/pycore_pystate.h"      // _PyThreadState_GET
 #include "internal/pycore_qsbr.h"         // what a quiescent state writes
 #include "internal/pycore_tstate.h"       // _PyThreadStateImpl
+#include "opcode_ids.h"                   // INSTRUMENTED_LINE
 #include "record.h"
 
 namespace quasar {
@@ -107,12 +108,79 @@ Periodic PeriodicCheck(PyThreadState* tstate, Record* record,
   return Periodic::kContinue;
 }
 
+// --- Into and out of compiled code -------------------------------------------
+
+// Runs the record's code on `frame`, if it still has any.
+Exit Run(PyThreadState* tstate, _PyInterpreterFrame* frame, Record& record,
+         std::uint64_t entry_offset) {
+  const Activation activation(record.block);
+  const CodeBlock* block = activation.block();
+  if (block == nullptr) {
+    return {};  // not entered
+  }
+  return Invoke<CompiledCode>(
+      *block, static_cast<void*>(frame), static_cast<void*>(tstate),
+      static_cast<const void*>(_PyFrame_GetBytecode(frame)), entry_offset,
+      static_cast<void*>(&record));
+}
+
+// Counts a deoptimization and, under stress, picks the boundary of the next.
+void Deoptimized(Record& record) {
+  const std::uint64_t before =
+      Counts().deopts.fetch_add(1, std::memory_order_relaxed);
+  const std::uint32_t stress = record.stress.load(std::memory_order_relaxed);
+  if (stress > 0) {
+    record.countdown.store(static_cast<std::int64_t>(1 + (before % stress)),
+                           std::memory_order_relaxed);
+  }
+}
+
+// The interpreter raises a line event when the instruction it is about to run
+// is on another line than the one before it. Handed a frame in the middle, it
+// takes the instruction there for the one before, and so misses an event that
+// compiled code's last instruction calls for. This raises it. Returns false
+// with an exception set if a tool's callback raised.
+bool TellOfNewLine(PyThreadState* tstate, _PyInterpreterFrame* frame,
+                   std::uint32_t previous) {
+  _Py_CODEUNIT* here = frame->instr_ptr;
+  if (previous == 0 || here->op.code != INSTRUMENTED_LINE) {
+    return true;  // no tool wants lines here
+  }
+  // CPython decides whether the line is new.
+  return _Py_call_instrumentation_line(
+             tstate, frame, here,
+             _PyFrame_GetBytecode(frame) + (previous - 1)) >= 0;
+}
+
+// A sys.monitoring callback runs with `tracing` raised, which silences events,
+// and with `what_event` set, which lets code move a frame by setting its
+// f_lineno. Compiled code entered from a callback is not part of it: it, and
+// what it calls, must run as they would from the interpreter.
+class OutsideCallback {
+ public:
+  explicit OutsideCallback(PyThreadState* tstate)
+      : tstate_(tstate), what_event_(tstate->what_event) {
+    tstate_->what_event = -1;
+    PyThreadState_LeaveTracing(tstate_);
+  }
+  ~OutsideCallback() {
+    PyThreadState_EnterTracing(tstate_);
+    tstate_->what_event = what_event_;
+  }
+  OutsideCallback(const OutsideCallback&) = delete;
+  OutsideCallback& operator=(const OutsideCallback&) = delete;
+
+ private:
+  PyThreadState* const tstate_;
+  const int what_event_;
+};
+
 // --- Calls ------------------------------------------------------------------
 
 // Takes a call on from what its compiled code returned.
 PyObject* Finish(PyThreadState* tstate, _PyInterpreterFrame* frame,
-                 ExitStatus exit) {
-  switch (exit) {
+                 Record& record, Exit exit) {
+  switch (exit.status) {
     case ExitStatus::kReturned: {
       PyObject* result = PyStackRef_AsPyObjectSteal(*--frame->stackpointer);
       LeaveFrame(tstate, frame);
@@ -121,7 +189,7 @@ PyObject* Finish(PyThreadState* tstate, _PyInterpreterFrame* frame,
     case ExitStatus::kRaised:
       return Resume(tstate, frame, /*raised=*/true);
     case ExitStatus::kDeoptimized:
-      Counts().deopts.fetch_add(1, std::memory_order_relaxed);
+      Deoptimized(record);
       break;
     case ExitStatus::kNotEntered:
       break;  // discarded since the call looked; the frame is untouched
@@ -130,7 +198,8 @@ PyObject* Finish(PyThreadState* tstate, _PyInterpreterFrame* frame,
     LeaveFrame(tstate, frame);
     return nullptr;
   }
-  return Resume(tstate, frame);
+  const bool told = TellOfNewLine(tstate, frame, exit.previous);
+  return Resume(tstate, frame, /*raised=*/!told);
 }
 
 // The vectorcall of a function whose code has been compiled.
@@ -168,19 +237,10 @@ PyObject* CompiledCall(PyObject* callable, PyObject* const* args,
     LeaveFrame(tstate, frame);
     return nullptr;
   }
-  ExitStatus exit = ExitStatus::kNotEntered;
-  {
-    const Activation activation(record->block);
-    if (const CodeBlock* block = activation.block()) {
-      exit = Invoke<CompiledCode>(
-          *block, static_cast<void*>(frame), static_cast<void*>(tstate),
-          static_cast<const void*>(_PyFrame_GetBytecode(frame)),
-          std::uint64_t{0}, static_cast<void*>(record));
-    }
-  }
+  const Exit exit = Run(tstate, frame, *record, /*entry_offset=*/0);
   // Given back first: resuming counts the frame again.
   ++tstate->py_recursion_remaining;
-  return Finish(tstate, frame, exit);
+  return Finish(tstate, frame, *record, exit);
 }
 
 template <typename Function>
@@ -242,6 +302,26 @@ void Uninstall(PyFunctionObject* func) {
       CompiledCall) {
     PyFunction_SetVectorcall(func, _PyFunction_Vectorcall);
   }
+}
+
+bool EnterLoop(PyThreadState* tstate, _PyInterpreterFrame* frame,
+               Record& record, std::uint32_t offset) {
+  // Entering is only sound under the callback of a jump, where the interpreter
+  // takes the frame's instr_ptr back.
+  if (tstate->tracing == 0 || tstate->what_event != PY_MONITORING_EVENT_JUMP ||
+      MustInterpret(tstate, _PyFrame_GetCode(frame))) {
+    return true;
+  }
+  const OutsideCallback outside(tstate);
+  const Exit exit = Run(tstate, frame, record, offset);
+  // However it left, the frame says where the interpreter goes on. A returned
+  // value is on top of the stack, with instr_ptr at the instruction that
+  // returns it.
+  if (exit.status == ExitStatus::kDeoptimized) {
+    Deoptimized(record);
+    return TellOfNewLine(tstate, frame, exit.previous);
+  }
+  return exit.status != ExitStatus::kRaised;
 }
 
 }  // namespace quasar

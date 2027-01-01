@@ -30,18 +30,28 @@ are never consulted.
   function has been compiled, never at function creation. A compiled function
   borrows its arguments from the caller, as any callee reached through
   vectorcall does, so an argument it rebinds lives until the call returns,
-  where the interpreter would free it at once.
+  where the interpreter would free it at once. The price is the inlining: a call
+  into compiled code takes the generic path, about 28 ns more than an inlined
+  one (3.15.3t), and property getters and `__getitem__` are no longer inlined
+  either. Under `sys.monitoring` such a call is reported like a call to C, with
+  `C_RETURN`, as CPython tells the two apart by the vectorcall.
 - *Running frames:* a `sys.monitoring` callback on `JUMP`, `PY_START` or
   `PY_RESUME` can run native code on the monitored frame, set
   `frame->instr_ptr` and return; the interpreter continues there. Enabling
   events instruments frames that are already running. Offsets are relative to
-  the thread's own bytecode (`_PyFrame_GetBytecode`).
+  the thread's own bytecode (`_PyFrame_GetBytecode`). Quasar enters a hot loop
+  at its header this way, with the values already in the frame. However the
+  compiled code leaves, the callback returns and the interpreter goes on where
+  the frame says: after a return, at the `RETURN_VALUE` that takes the value off
+  the stack.
 - Quasar's tool id is `sys.monitoring.OPTIMIZER_ID`. Higher ids are called
   first, so it runs before debuggers and coverage tools.
 
 **Hot detection** counts `PY_START` and backward `JUMP` events in one shared
-table of atomic counters and returns `DISABLE` once a site is hot, which
-bounds the shared writes. `DISABLE` on a jump stops the world (about 4 ms per
+table of atomic counters. A hot site is compiled. The events of a function
+entry, and of anything refused, then return `DISABLE`, which bounds the shared
+writes; a compiled loop stays counted, so that a frame back in the interpreter
+can move into it again. `DISABLE` on a jump stops the world (about 4 ms per
 location with four busy threads on 2 cores), so forward jumps, which raise the
 same event, are counted too and disabled only when hot. Events that extensions
 fire through the C API are disabled and ignored. It was chosen over periodic stop-the-world stack
@@ -49,13 +59,18 @@ sampling by measurement (3.15.3t, 2 cores): about 23 ns per counted event and
 none after disabling, against pauses of 3 to 4 ms per sample once busy threads
 and the sampler outnumbered the cores. A disabled location stays disabled
 across `free_tool_id()`; only `sys.monitoring.restart_events()` re-arms it.
+Being a monitoring tool shows: code that expects none finds one, and `pdb` stops
+a line later after `set_trace()`, as it does under any tool that watches
+`PY_START`, `JUMP` or `LINE`.
 
 **Events are off inside a callback.** CPython raises `tstate->tracing` while a
 callback runs, so code run from the callback would hide its callees from
-debuggers, coverage and our own counters. Lowering the counter around the
-compiled run restores them (checked on 3.15.3t). It is private state: keep the
-manipulation in one function and test it on every 3.15.x. With another
-monitoring tool active, do not enter by on-stack replacement at all.
+debuggers, coverage and our own counters. It also sets `what_event`, which lets
+code move a frame by assigning `f_lineno`. Lowering the one and clearing the
+other around the compiled run makes it behave as if entered by the interpreter
+(checked on 3.15.3t). This is private state: keep the manipulation in one place
+and test it on every 3.15.x. With another monitoring tool active, do not enter
+by on-stack replacement at all.
 
 **Invalidation inputs.** Watchers exist for dictionaries, types, functions,
 code (create and destroy) and contexts. None exists for `__class__`
@@ -179,9 +194,18 @@ which instructions run best.
    `tstate->current_frame` and calls `_PyEval_EvalFrame` (the default
    evaluator, or a PEP 523 one), which links it again. That call counts the
    frame against the recursion limit, so compiled code that counted it must
-   give the count back first.
+   give the count back first. The interpreter raises a line event when the next
+   instruction is on another line than the one before, and a frame handed over
+   in the middle has no instruction before, so compiled code says which ran last
+   and the event is raised for it (`_Py_call_instrumentation_line`).
 8. Never compile while attached to the interpreter, and never hold a plain
    mutex across a call that can detach.
+9. What is kept per code object (a record) sits in a map of ours
+   (`src/pointer_map.h`), read without a lock, and a code watcher drops it when
+   the code goes. Not in `co_extra`: CPython will not give a code object that
+   carries extra data to another interpreter, and calls the free function of
+   every `co_extra` user on it. A thread is in the map only between two of its
+   safepoints, so a table that was outgrown is freed after a stop-the-world.
 
 ## Testing and measurement
 
@@ -190,10 +214,15 @@ which instructions run best.
   it directly. Everything that touches frames, GC, deoptimization or hooks is
   tested through pytest in a real interpreter.
 - **Differential.** Run CPython's test suite and generated programs with and
-  without the JIT and compare.
-- **Stress modes, from the first compiler milestone:** compile on first call,
-  fail every guard, a hostile thread running `gc.collect()` and mutating types
-  and globals, forced invalidation. An IR verifier runs after every pass.
+  without the JIT and compare. Run the suite also with a monitoring tool that
+  does nothing in place of the JIT: what fails both ways is what CPython does
+  under any tool.
+- **Stress modes, from the first compiler milestone:** compile on first use,
+  fail every guard (until there are guards: deoptimize at one bytecode
+  boundary after another), a hostile thread running `gc.collect()`, turning
+  monitoring tools on and off, replacing `__code__` and, once code depends on
+  them, mutating types and globals, forced invalidation. An IR verifier runs
+  after every pass.
 - **Sanitizers.** ASan, UBSan and the integer checks run on every commit, also
   against a debug CPython for its frame assertions. TSan needs a CPython built
   with it and cannot see generated code; a test mode that emits `__tsan_*`

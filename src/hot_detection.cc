@@ -17,14 +17,19 @@ PyObject* Disable(PyObject* self) {
   return Py_NewRef(PyTuple_GET_ITEM(self, 1));
 }
 
-// Reports (target, offset), then asks for no more events from this location.
+// Reports (target, offset). A sink that answers True goes on hearing about this
+// location; any other answer asks for no more events from it.
 PyObject* Report(PyObject* self, PyObject* target, PyObject* offset) {
   PyObject* result = PyObject_CallFunctionObjArgs(PyTuple_GET_ITEM(self, 0),
                                                   target, offset, nullptr);
   if (result == nullptr) {
     return nullptr;
   }
+  const bool again = result == Py_True;
   Py_DECREF(result);
+  if (again) {
+    Py_RETURN_NONE;
+  }
   return Disable(self);
 }
 

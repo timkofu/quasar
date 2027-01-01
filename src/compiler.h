@@ -22,6 +22,10 @@ struct CompileOptions {
   // For tests: count the bytecode boundaries that the code passes and
   // deoptimize at this one, the first being 1. 0 leaves the counting out.
   std::int64_t deopt_after = 0;
+  // For tests: when above 0, deoptimize at one of the first `stress`
+  // boundaries, and after each deoptimization count down to another one.
+  // Takes the place of deopt_after.
+  std::uint32_t stress = 0;
 };
 
 // Compiles `code`, whose record is `record`, unless that is done or decided.

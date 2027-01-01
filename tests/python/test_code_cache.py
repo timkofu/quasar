@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import threading
 import time
+from concurrent import interpreters
 
 import pytest
 
@@ -134,6 +135,42 @@ def test_a_forked_child_leaves_the_parents_code_alone():
     before = _deopts()
     assert add(1, 2) == 3
     assert _deopts() == before
+
+
+def test_many_functions_are_compiled_and_dropped_by_several_threads():
+    empty = _settled()
+    failures = []
+
+    def work():
+        kept = []
+        for i in range(300):
+            add = _fresh()
+            _quasar.compile(add)
+            if add(i, 1) != i + 1:
+                failures.append(i)
+            if i % 3 == 0:
+                kept.append(add)
+        if any(add(1, 2) != 3 for add in kept):
+            failures.append("kept")
+
+    workers = [threading.Thread(target=work) for _ in range(4)]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join()
+    assert not failures
+    assert _settled() == empty
+
+
+def test_compiled_code_can_still_go_to_another_interpreter():
+    # CPython will not share a code object that carries extra data (co_extra).
+    add = _fresh()
+    _quasar.compile(add)
+    interpreter = interpreters.create()
+    try:
+        assert interpreter.call(add, 1, 2) == 3
+    finally:
+        interpreter.close()
 
 
 @pytest.mark.skipif(shutil.which("nm") is None, reason="needs binutils")

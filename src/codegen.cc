@@ -51,7 +51,8 @@ struct Cold {
   Kind kind = Kind::kDeoptimize;
   const ir::Instruction* instruction = nullptr;
   Label entry;
-  Label back;  // where a periodic check goes on
+  Label back;                  // where a periodic check goes on
+  std::uint32_t previous = 0;  // as in Exit
 };
 
 class Generator {
@@ -68,7 +69,6 @@ class Generator {
   void Run() {
     epilogue_ = a_.new_label();
     raise_ = a_.new_label();
-    deoptimize_ = a_.new_label();
     labels_.reserve(function_.blocks.size());
     for (std::size_t i = 0; i < function_.blocks.size(); ++i) {
       labels_.push_back(a_.new_label());
@@ -138,8 +138,15 @@ class Generator {
     // Every block ends at a boundary or at a jump into one, where what ran code
     // has been looked after.
     ran_code_ = false;
+    // Which instruction ran before a block depends on the way into it.
+    previous_ = 0;
+    current_ = 0;
     for (std::uint32_t i = block.begin; i < block.end; ++i) {
       const ir::Instruction& in = function_.instructions[i];
+      if (in.boundary) {
+        previous_ = current_;
+        current_ = in.offset + 1;
+      }
       if (input_.stress && in.boundary) {
         a_.lock().dec(x64::qword_ptr(kRecord, layout_.record_countdown));
         a_.jz(AddCold(Cold::Kind::kDeoptimize, in));
@@ -462,7 +469,13 @@ class Generator {
                 const Label& back = {}) {
     const Label entry = a_.new_label();
     cold_.push_back(
-        {.kind = kind, .instruction = &in, .entry = entry, .back = back});
+        {.kind = kind,
+         .instruction = &in,
+         .entry = entry,
+         .back = back,
+         // Before a boundary instruction, or, for the jump that stands for
+         // falling through, after the last one of the block.
+         .previous = in.boundary ? previous_ : current_});
     return entry;
   }
 
@@ -473,9 +486,8 @@ class Generator {
     a_.bind(cold.entry);
     switch (cold.kind) {
       case Cold::Kind::kDeoptimize:
-        SetInstrPtr(resume);
         SetStackPointer(in.depth);
-        a_.jmp(deoptimize_);
+        Deoptimize(resume, cold.previous);
         break;
       case Cold::Kind::kUnbound:
         Sync(in);
@@ -494,17 +506,22 @@ class Generator {
         a_.je(cold.back);
         a_.cmp(x64::al, Imm(std::to_underlying(Periodic::kRaise)));
         a_.je(raise_);
-        SetInstrPtr(resume);
-        a_.jmp(deoptimize_);
+        Deoptimize(resume, cold.previous);
         break;
     }
+  }
+
+  // Leaves for the interpreter, which is to go on at `resume`.
+  void Deoptimize(std::uint32_t resume, std::uint32_t previous) {
+    SetInstrPtr(resume);
+    a_.mov(x64::rax, Imm(std::uint64_t{previous} << 32U |
+                         std::to_underlying(ExitStatus::kDeoptimized)));
+    a_.jmp(epilogue_);
   }
 
   void Exits() {
     a_.bind(raise_);
     Leave(ExitStatus::kRaised);
-    a_.bind(deoptimize_);
-    a_.mov(x64::eax, Imm(std::to_underlying(ExitStatus::kDeoptimized)));
     a_.bind(epilogue_);
     a_.add(x64::rsp, 8);
     a_.pop(kHeld);
@@ -620,8 +637,11 @@ class Generator {
   std::pmr::vector<Cold> cold_;
   Label epilogue_;
   Label raise_;
-  Label deoptimize_;
   bool ran_code_ = false;  // since the last check of what is watching
+  // In the block being emitted: 1 + the code unit of the current bytecode
+  // instruction and of the one before it, 0 where not known.
+  std::uint32_t current_ = 0;
+  std::uint32_t previous_ = 0;
 };
 
 }  // namespace

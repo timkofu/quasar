@@ -18,8 +18,10 @@
 #include <Python.h>
 
 #include <atomic>
+#include <cstdint>
 
 #include "hardware.h"
+#include "jit.h"
 #include "test_hooks.h"
 
 // Quasar puts 64-bit machine code into a 64-bit process. CMakeLists.txt
@@ -31,15 +33,41 @@ static_assert(sizeof(void*) == 8, "Quasar is 64-bit only");
 
 namespace {
 
-// Quasar is activated at most once per process. exchange() makes the "first
-// call wins" decision atomic: threads racing on their first activate() cannot
-// both run the one-time setup.
+// Quasar is activated at most once per process. The mutex lets only the first
+// of several threads run the one-time setup, and makes the others wait for it.
+// It is Python's own kind, so waiting does not hold up a stop-the-world.
+PyMutex activation{};
 std::atomic<bool> active{false};
 
-PyObject* Activate(PyObject* /*module*/, PyObject* /*unused*/) {
-  if (!active.exchange(true, std::memory_order_acq_rel)) {
-    // One-time setup. What gets sized by the hardware takes it from here.
+// The arguments are private, for tests: see JitOptions.
+PyObject* Activate(PyObject* /*module*/, PyObject* args, PyObject* kwargs) {
+  static const char* const names[] = {"threshold", "stress", nullptr};
+  quasar::JitOptions options;
+  int threshold = static_cast<int>(options.threshold);
+  int stress = static_cast<int>(options.stress);
+  if (PyArg_ParseTupleAndKeywords(args, kwargs, "|ii:activate", names,
+                                  &threshold, &stress) == 0) {
+    return nullptr;
+  }
+  if (threshold < 1 || stress < 0) {
+    PyErr_SetString(PyExc_ValueError,
+                    "the threshold must be at least 1, and stress not below 0");
+    return nullptr;
+  }
+  options.threshold = static_cast<std::uint32_t>(threshold);
+  options.stress = static_cast<std::uint32_t>(stress);
+
+  bool started = true;
+  PyMutex_Lock(&activation);
+  if (!active.load(std::memory_order_relaxed)) {
+    // What gets sized by the hardware takes it from here.
     quasar::Machine();
+    started = quasar::StartJit(options);
+    active.store(started, std::memory_order_release);
+  }
+  PyMutex_Unlock(&activation);
+  if (!started) {
+    return nullptr;
   }
   Py_RETURN_NONE;
 }
@@ -50,7 +78,7 @@ PyObject* IsActive(PyObject* /*module*/, PyObject* /*unused*/) {
 }
 
 PyMethodDef methods[] = {
-    {"activate", Activate, METH_NOARGS,
+    {"activate", _PyCFunction_CAST(Activate), METH_VARARGS | METH_KEYWORDS,
      "Turns the JIT on for this process. Idempotent."},
     {"is_active", IsActive, METH_NOARGS,
      "Returns whether activate() has run in this process."},

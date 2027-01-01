@@ -19,6 +19,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "hash.h"
+
 namespace quasar {
 
 class HotCounters {
@@ -48,13 +50,8 @@ class HotCounters {
   }
 
  private:
-  // Fibonacci hashing: the top bits of the product mix all the bits of `site`.
   static constexpr std::size_t Slot(std::uintptr_t site) {
-    // Multiplied in 128 bits and truncated on purpose, so that the integer
-    // sanitizer does not read the wrap-around as a mistake.
-    const auto product = static_cast<std::uint64_t>(
-        static_cast<unsigned __int128>(site) * 0x9E3779B97F4A7C15U);
-    return product >> (64U - kSlotBits);
+    return FibonacciHash(site, kSlotBits);
   }
 
   // Every Tick() reads the threshold: the counts start a cache line further, so

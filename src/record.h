@@ -1,5 +1,5 @@
-// What Quasar keeps for each code object it has looked at, in the code object's
-// co_extra, and the code cache that compiled code lives in.
+// What Quasar keeps for each code object it has compiled or refused, and the
+// code cache that compiled code lives in.
 #ifndef QUASAR_SRC_RECORD_H_
 #define QUASAR_SRC_RECORD_H_
 
@@ -14,9 +14,9 @@
 
 namespace quasar {
 
-// The code object owns its record and frees it when it goes, so a record
-// outlives every frame that runs the code. Compiled code reads `version` and
-// decrements `countdown` itself.
+// A record lives as long as its code object, and so outlives every frame that
+// runs the code. Compiled code reads `version` and decrements `countdown`
+// itself.
 struct Record {
   // kBusy is held by the one thread compiling or discarding.
   enum class State : std::uint8_t { kNew, kBusy, kCompiled, kRefused };
@@ -25,8 +25,10 @@ struct Record {
   // The eval_breaker value (the instrumentation version, with no request
   // pending) under which no tool was last found watching the code.
   std::atomic<std::uintptr_t> version{0};
-  // Stress: bytecode boundaries left before compiled code deoptimizes.
+  // Stress: bytecode boundaries left before compiled code deoptimizes, and,
+  // if above 0, the number of boundaries over which the next one is then set.
   std::atomic<std::int64_t> countdown{0};
+  std::atomic<std::uint32_t> stress{0};
   std::atomic<State> state{State::kNew};
   // Why the code is not compiled; written before state becomes kRefused.
   ir::Refusal refusal;

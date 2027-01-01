@@ -249,3 +249,26 @@ def test_the_callbacks_reject_arguments_monitoring_would_not_pass(detect, args):
         )
         with pytest.raises(TypeError):
             callback(*args)
+
+
+def test_a_sink_that_asks_for_more_hears_of_the_site_again():
+    reports = []
+
+    def loop(n):
+        i = 0
+        while i < n:
+            i += 1
+
+    def again(*report):
+        reports.append(report)
+        return True
+
+    _quasar.detect_hot(again, 10)
+    try:
+        loop(100)
+    finally:
+        _quasar.stop_detecting()
+    header = next(
+        i.argval for i in dis.get_instructions(loop) if "BACKWARD" in i.opname
+    )
+    assert reports.count((loop.__code__, header)) >= 9
