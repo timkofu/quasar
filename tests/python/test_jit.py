@@ -51,10 +51,29 @@ def test_hot_functions_and_loops_are_compiled():
         quasar.activate()
         assert _quasar.stats()["compiled"] == 0
         assert total(10_000) == sum(range(10_000))  # the loop gets hot
-        for i in range(2_000):  # and the function
+        assert _quasar.stats()["compiled"] == 1, _quasar.stats()
+        # Hot too, but without a loop: calls of it stay the interpreter's.
+        for i in range(2_000):
             assert add(i, 1) == i + 1
-        assert _quasar.stats()["compiled"] >= 2, _quasar.stats()
+        assert _quasar.stats()["compiled"] == 1, _quasar.stats()
         assert total(10) == 45
+    """)
+
+
+@pytest.mark.parametrize("every_function", [False, True])
+def test_a_function_without_a_loop_is_compiled_only_on_request(every_function):
+    _run(f"""
+        from quasar import _quasar
+
+        def add(a, b):
+            return a + b
+
+        _quasar.activate(10, 0, {every_function})
+        for i in range(100):
+            assert add(i, 1) == i + 1
+        assert _quasar.stats()["compiled"] == int({every_function}), (
+            _quasar.stats()
+        )
     """)
 
 
@@ -95,7 +114,7 @@ def test_random_programs_behave_the_same_with_the_jit_on(stress):
             cases.append((seed, source, calls, expected))
 
         # Everything is hot at once: loops move over in their first round.
-        _quasar.activate(1, {stress})
+        _quasar.activate(1, {stress}, True)
         for seed, source, calls, expected in cases:
             func = _build(source)
             for _ in range(2):
@@ -287,7 +306,7 @@ def test_other_threads_cannot_upset_compiled_code():
                  (small, (13, 7)), (nested, (60,))]
         expected = [outcome(func, *args) for func, args in cases]
 
-        _quasar.activate(20, 301)
+        _quasar.activate(20, 301, True)
         stop = threading.Event()
         failures = []
         threading.excepthook = lambda hook: failures.append(hook.exc_value)

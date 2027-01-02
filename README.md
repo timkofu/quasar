@@ -10,9 +10,9 @@ import quasar
 quasar.activate()  # from here on, hot code is compiled to native code
 ```
 
-> **Status: pre-alpha.** `activate()` compiles hot functions and loops that use
-> only local variables, constants, operators, branches and `while` loops; the
-> rest stays interpreted. Compiled code does not specialize on types yet and is
+> **Status: pre-alpha.** `activate()` compiles hot loops, and the functions that
+> hold them, when they use only local variables, constants, operators, branches
+> and `while` loops; the rest stays interpreted. Compiled code does not specialize on types yet and is
 > slower than the interpreter's, so activating Quasar speeds nothing up yet.
 > There is no stable release. See the [roadmap](#roadmap).
 

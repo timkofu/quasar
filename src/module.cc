@@ -41,12 +41,14 @@ std::atomic<bool> active{false};
 
 // The arguments are private, for tests: see JitOptions.
 PyObject* Activate(PyObject* /*module*/, PyObject* args, PyObject* kwargs) {
-  static const char* const names[] = {"threshold", "stress", nullptr};
+  static const char* const names[] = {"threshold", "stress", "every_function",
+                                      nullptr};
   quasar::JitOptions options;
   int threshold = static_cast<int>(options.threshold);
   int stress = static_cast<int>(options.stress);
-  if (PyArg_ParseTupleAndKeywords(args, kwargs, "|ii:activate", names,
-                                  &threshold, &stress) == 0) {
+  int every_function = options.every_function ? 1 : 0;
+  if (PyArg_ParseTupleAndKeywords(args, kwargs, "|iip:activate", names,
+                                  &threshold, &stress, &every_function) == 0) {
     return nullptr;
   }
   if (threshold < 1 || stress < 0) {
@@ -56,6 +58,7 @@ PyObject* Activate(PyObject* /*module*/, PyObject* args, PyObject* kwargs) {
   }
   options.threshold = static_cast<std::uint32_t>(threshold);
   options.stress = static_cast<std::uint32_t>(stress);
+  options.every_function = every_function != 0;
 
   bool started = true;
   PyMutex_Lock(&activation);

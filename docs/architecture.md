@@ -33,8 +33,10 @@ are never consulted.
   where the interpreter would free it at once. The price is the inlining: a call
   into compiled code takes the generic path, about 28 ns more than an inlined
   one (3.15.3t), and property getters and `__getitem__` are no longer inlined
-  either. Under `sys.monitoring` such a call is reported like a call to C, with
-  `C_RETURN`, as CPython tells the two apart by the vectorcall.
+  either. So a hot function is compiled, and its calls sent there, only if it
+  has a loop, whose rounds can repay that. Under `sys.monitoring` such a call is
+  reported like a call to C, with `C_RETURN`, as CPython tells the two apart by
+  the vectorcall.
 - *Running frames:* a `sys.monitoring` callback on `JUMP`, `PY_START` or
   `PY_RESUME` can run native code on the monitored frame, set
   `frame->instr_ptr` and return; the interpreter continues there. Enabling

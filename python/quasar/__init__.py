@@ -8,9 +8,9 @@ Usage:
 From that call on, hot code in the process is compiled to native code. Code
 that Quasar cannot handle keeps running in the interpreter, unchanged.
 
-Status: pre-alpha. Hot functions and loops of local variables, constants,
-operators and branches are compiled, without type specialization yet; the rest
-stays interpreted.
+Status: pre-alpha. Hot loops of local variables, constants, operators and
+branches are compiled, with the functions that hold them, without type
+specialization yet; the rest stays interpreted.
 """
 
 import sys

@@ -17,6 +17,8 @@ struct JitOptions {
   // For tests: when above 0, compiled code deoptimizes at one of its first
   // `stress` bytecode boundaries, then at another one, and so on.
   std::uint32_t stress = 0;
+  // For tests: compile hot functions that have no loop too.
+  bool every_function = false;
 };
 
 // Starts compiling what gets hot, in every thread. Call it once. Returns false

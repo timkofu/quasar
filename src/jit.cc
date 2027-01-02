@@ -6,7 +6,10 @@
 
 #include "compiler.h"
 #include "hot_detection.h"
-#include "internal/pycore_interpframe.h"  // the running frame
+#include "internal/pycore_code.h"             // _Py_GetBaseCodeUnit
+#include "internal/pycore_interpframe.h"      // the running frame
+#include "internal/pycore_opcode_metadata.h"  // _PyOpcode_Caches
+#include "opcode_ids.h"                       // JUMP_BACKWARD
 #include "record.h"
 #include "runtime.h"
 
@@ -15,6 +18,23 @@ namespace {
 
 // Set before detection starts.
 constinit std::atomic<std::uint32_t> stress{0};
+constinit std::atomic<bool> every_function{false};
+
+// Whether `code` has a loop. A call goes to compiled code only for a function
+// that does: the interpreter inlines a call from Python to Python, which a
+// swapped vectorcall gives up, and a body without a loop does not save as much
+// as that costs.
+bool HasLoop(PyCodeObject* code) {
+  const auto size = static_cast<int>(Py_SIZE(code));
+  for (int i = 0; i < size;) {
+    const int opcode = _Py_GetBaseCodeUnit(code, i).op.code;
+    if (opcode == JUMP_BACKWARD) {
+      return true;
+    }
+    i += 1 + _PyOpcode_Caches[opcode];
+  }
+  return false;
+}
 
 // Compiles `code` unless that is decided, and leaves its record in `record`.
 // An error on the way is dropped: the program did nothing to raise it, and goes
@@ -38,13 +58,17 @@ bool HotFunction(PyFunctionObject* func) {
   // Held, as func may be given other code while this one is compiled.
   auto* code = reinterpret_cast<PyCodeObject*>(
       Py_NewRef(PyFunction_GET_CODE(reinterpret_cast<PyObject*>(func))));
-  Record* record = nullptr;
-  const Compiled outcome = CompileHot(code, record);
-  if (outcome == Compiled::kDone) {
-    Install(func);
+  bool again = false;
+  if (every_function.load(std::memory_order_relaxed) || HasLoop(code)) {
+    Record* record = nullptr;
+    const Compiled outcome = CompileHot(code, record);
+    if (outcome == Compiled::kDone) {
+      Install(func);
+    }
+    again = outcome == Compiled::kBusy;
   }
   Py_DECREF(code);
-  return outcome == Compiled::kBusy;
+  return again;
 }
 
 // A loop of `code` got hot, in the frame now running: compiles the code and
@@ -108,6 +132,7 @@ PyMethodDef on_hot = {"quasar_on_hot", _PyCFunction_CAST(OnHot), METH_FASTCALL,
 
 bool StartJit(const JitOptions& options) {
   stress.store(options.stress, std::memory_order_relaxed);
+  every_function.store(options.every_function, std::memory_order_relaxed);
   PyObject* sink = PyCFunction_New(&on_hot, nullptr);
   if (sink == nullptr) {
     return false;
