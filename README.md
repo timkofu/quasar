@@ -16,6 +16,19 @@ quasar.activate()  # from here on, hot code is compiled to native code
 > slower than the interpreter's, so activating Quasar speeds nothing up yet.
 > There is no stable release. See the [roadmap](#roadmap).
 
+## Benchmarks
+
+What Quasar compiles today, timed against the same interpreter without it by
+[`benchmarks/run.py`](benchmarks/run.py). Speed-up is CPython's time over
+Quasar's: below 1x, Quasar is the slower.
+
+| Benchmark | CPython 3.15.3t | With Quasar | Speed-up |
+|---|--:|--:|--:|
+| Collatz steps (integer loop) | 148.8 ms | 152.9 ms | 0.97x |
+| Mandelbrot set (float loop) | 127.3 ms | 160.2 ms | 0.79x |
+
+Best of 25 calls on an Intel Xeon at 2.30 GHz.
+
 ## Scope
 
 Quasar is narrow on purpose:
@@ -199,6 +212,7 @@ GitHub Actions builds and tests every push and pull request. The workflow
 CMakeLists.txt, CMakePresets.json, cmake/   build; presets: release, asan
 src/                     C++: the _quasar extension module
 python/quasar/           the Python package
+benchmarks/              Quasar against the interpreter alone
 tests/cpp/, tests/python/    GoogleTest and pytest suites
 tools/setup-toolchain.sh pinned Clang 23 download
 tools/setup-debug-python.sh  debug CPython build; prints the interpreter's path
